@@ -1,5 +1,3 @@
-// Pure checks for the price book, the resolver and the API-value computation.
-// No OpenCode, no browser, no network: runs anywhere, deterministic.
 import { computeApiValue, resolvePrice } from '../shared/price-resolve.js';
 import { diffBooks } from './price-diff.mjs';
 import { FIXTURE_BOOK as book, FIXTURE_OVERRIDES, step, SATURDAY_NOON, MONDAY_PEAK, CN_HOLIDAY } from './fixtures/price-book.js';
@@ -16,7 +14,6 @@ const rates = (price) => (price ? [price.rates.input, price.rates.output, price.
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const near = (a, b, eps = 1e-9) => Number.isFinite(a) && Math.abs(a - b) <= eps;
 
-// --- 11.2 Price resolver -----------------------------------------------------
 
 check('PR-01 exact anthropic card', same(rates(resolve('anthropic', 'claude-opus-5-5')), [4, 20, 0.2, 5]) && resolve('anthropic', 'claude-opus-5-5').match === 'exact');
 
@@ -109,9 +106,6 @@ check('PR-34 override beats the lab fallback', labOverride?.provider === 'anthro
 
 check('PR-35 override without a card is null', resolve('anthropic', 'no-such-model', { overrides: { 'anthropic/no-such-model': { cacheRead: 0, cacheWrite: 0, input: 1, output: 2 } } }) === null);
 
-// The committed book and the time tariffs must agree: the panel draws the
-// tariff's two sides while labeling them with the card's source, so a drift
-// between the two would print one provider's numbers under another's name.
 const { PRICE_BOOK } = await import('../shared/price-book.js');
 const { timeTariff } = await import('../shared/pricing.js');
 const tariffMismatch = [];
@@ -127,7 +121,6 @@ for (const [provider, entry] of Object.entries(PRICE_BOOK.providers)) {
 }
 check('PR-36 every tariffed card matches its off-peak side', tariffMismatch.length === 0, tariffMismatch.slice(0, 2).join(' · '));
 
-// --- 11.3 Computation --------------------------------------------------------
 
 const value = (steps, extra = {}) => computeApiValue(book, steps, extra);
 
@@ -183,9 +176,6 @@ const manyValue = value(many, { turnStartedAt: 500 * 1000 });
 const elapsed = performance.now() - started;
 check('CV-20 1,000 steps under 50 ms', elapsed < 50 && near(manyValue.total, manyValue.models.reduce((sum, m) => sum + m.apiValue, 0)), `${elapsed.toFixed(1)} ms`);
 
-// The turn filter used to keep one price object per step (`rows`) only to sum
-// it later; that retained ~450 B per step in the whole tree. The timeline
-// answers the same question, and these checks pin every edge of it.
 const timeline = value([
   step({ at: 1000, cost: 4, input: 1e6 }),
   step({ at: 2000, cost: 2, generated: 1e5 }),
@@ -226,8 +216,6 @@ check(
 );
 check('CV-30 the price result keeps no per-step rows', timeline.rows === undefined);
 
-// --- price-book drift ----------------------------------------------------------
-// `sync-prices --check` names what moved; a scheduled check is read by a person.
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 check('PD-01 the same book has no drift', diffBooks(book, clone(book)).length === 0, JSON.stringify(diffBooks(book, clone(book))));
@@ -254,10 +242,6 @@ const freed = clone(book);
 delete freed.providers.deepseek;
 check('PD-03 a provider that left is one line', same(diffBooks(book, freed), ['- deepseek (provider gone)']), JSON.stringify(diffBooks(book, freed)));
 
-// --- drift compares the same steps -------------------------------------------------
-// A plan bills some steps at 0 while their tokens still have a list value; that
-// is not the rate table disagreeing with the provider, and it must not hide a
-// real disagreement either.
 
 const card = (input, output) => ({ cost: { cacheRead: 0, cacheWrite: 0, input, output }, name: 'card', tiers: [] });
 const driftBook = {
@@ -293,7 +277,6 @@ check(
   antigravity ? `${antigravity.provider}/${antigravity.model} (${antigravity.source})` : 'null',
 );
 
-// --- Service auto-refresh & fail-safes --------------------------------------
 const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
 const { tmpdir } = await import('node:os');
 const { default: path } = await import('node:path');
@@ -305,19 +288,15 @@ try {
   const cacheFile = priceBookFile(dir);
   const fallback = { ...PRICE_BOOK, checkedAt: '2026-11-20' };
 
-  // Corrupt JSON falls back cleanly without throwing.
   writeFileSync(cacheFile, '{not-json');
   check('AR-01 corrupt cache falls back to bundled book', loadCachedPriceBook({ file: cacheFile, fallback }) === fallback);
 
-  // Older cache never shadows a newer bundled release.
   writeFileSync(cacheFile, JSON.stringify({ ...PRICE_BOOK, checkedAt: '2026-11-10' }));
   check('AR-02 older cache yields to newer bundled book', loadCachedPriceBook({ file: cacheFile, fallback }) === fallback);
 
-  // Newer valid cache wins.
   writeFileSync(cacheFile, JSON.stringify({ ...PRICE_BOOK, checkedAt: '2026-11-26' }));
   check('AR-03 newer valid cache loads', loadCachedPriceBook({ file: cacheFile, fallback })?.checkedAt === '2026-11-26');
 
-  // Successful refresh writes cache atomically and updates live book.
   const upstreamPayload = Object.fromEntries(
     Object.keys(PROVIDERS).map((id) => [id, { models: { [`${id}-test`]: { name: `${id} test`, cost: { input: 1, output: 2, cache_read: 0.1 } } } }]),
   );
@@ -341,7 +320,6 @@ try {
   check('AR-05 cooldown prevents rapid reconnect storms', (await refresher.refresh()) === swapped && fetchCalls === 1);
   check('AR-06 refreshed book persisted to cache', loadCachedPriceBook({ file: cacheFile, fallback })?.providers?.google?.models?.['google-test']?.cost?.input === 1);
 
-  // Failed fetch after cooldown keeps the current book intact.
   clock += 61_000;
   const failing = createPriceRefresher({
     initialBook: swapped,
@@ -352,7 +330,6 @@ try {
   const kept = await failing.refresh();
   check('AR-07 HTTP failure keeps current book intact', kept === swapped && kept.providers.google.models['google-test']?.cost?.input === 1);
 
-  // Incomplete upstream payload (missing providers) is rejected.
   const incomplete = createPriceRefresher({
     initialBook: swapped,
     file: cacheFile,

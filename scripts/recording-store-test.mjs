@@ -1,6 +1,3 @@
-// Standalone checks for the saved live-graph recordings.
-// No OpenCode, no browser, no network: every file lives under one temp root
-// created here and removed again on the way out.
 import assert from 'node:assert/strict';
 import {
   chmodSync,

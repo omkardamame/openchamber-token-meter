@@ -1,6 +1,3 @@
-// Test-only price book. Shapes and numbers copied from the real book so the
-// resolver is tested against the same data it meets in production, plus two
-// deliberate oddities: a duplicated bare id (ambiguity) and a free card.
 export const FIXTURE_BOOK = {
   version: 1,
   checkedAt: '2026-11-14',
@@ -92,16 +89,14 @@ export const FIXTURE_BOOK = {
   },
 };
 
-/** A manual override for Opus 5.5, as $OPENCHAMBER_SERVICE_DATA_DIR would hold. */
 export const FIXTURE_OVERRIDES = {
   'anthropic/claude-opus-5-5': { cacheRead: 0.18, cacheWrite: 4.5, input: 3.5, output: 18 },
 };
 
-/** A step in the shape the collector keeps. `generated` is output + reasoning. */
 export function step({ at = Date.UTC(2026, 10, 14, 12, 0, 0), provider = 'anthropic', model = 'claude-opus-5-5', input = 0, generated = 0, cacheRead = 0, cacheWrite = 0, cost = 0 } = {}) {
   return { at, cacheRead, cacheWrite, cost, model, provider, tokens: generated, total: input + generated };
 }
 
-export const SATURDAY_NOON = Date.UTC(2026, 10, 14, 12, 0, 0); // off-peak by weekday
-export const MONDAY_PEAK = Date.UTC(2026, 10, 16, 2, 0, 0); // 02:00 UTC, inside 01–04
-export const CN_HOLIDAY = Date.UTC(2026, 9, 1, 2, 0, 0); // 2026-10-01, inside a window, a holiday
+export const SATURDAY_NOON = Date.UTC(2026, 10, 14, 12, 0, 0);
+export const MONDAY_PEAK = Date.UTC(2026, 10, 16, 2, 0, 0);
+export const CN_HOLIDAY = Date.UTC(2026, 9, 1, 2, 0, 0);

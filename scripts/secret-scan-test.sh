@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Proves the credential guard actually fails: a scanner that reports clean
-# without looking is worse than none. Builds throwaway repositories under
-# $TMPDIR, sets a fake OpenCode password in this process's environment (so
-# `ps eww` exposes it exactly as the real one is), and runs a copy of the
-# scanner from inside each repository.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/secret-scan-test.XXXXXX")

@@ -1,5 +1,3 @@
-// Automatic recording is a service responsibility, not a side effect of /state.
-// Real HTTP + fake OpenCode event stream; no live credentials or browser needed.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -51,7 +49,6 @@ async function start() {
         return Response.json({ data: [] });
       }
       const id = decodeURIComponent(u.pathname.split('/').at(-1));
-      // A record read that is slow must not stop the idle graph reaching now.
       if (id === 'ses_pending_zero') {
         await new Promise((resolve) => setTimeout(resolve, 1500));
         return new Response('{"message":"slow"}', { status: 503 });
@@ -114,11 +111,8 @@ try {
     assert.equal(ended.recording.state, 'saved');
     assert.ok(ended.recording.endedAt > 0);
     assert.equal(quiet.recording.endedAt, ended.recording.endedAt);
-    // A finished turn keeps sampling zeros while the panel asks for answers,
-    // so the frame can hold a flat line at `now`.
     assert.ok(quiet.recording.lastSampleAt > ended.recording.lastSampleAt);
     assert.equal(quiet.series.v.at(-1), 0);
-    // The curve must settle at zero, not freeze at the rate it ended on.
     assert.equal(ended.series.v.at(-1), 0);
     const lastAt = ended.series.t0 + ended.series.d.at(-1);
     assert.ok(lastAt <= ended.recording.endedAt && ended.recording.endedAt - lastAt <= 1000);
@@ -148,8 +142,6 @@ try {
     assert.ok(resumed.recording.lastSampleAt > restored.recording.lastSampleAt);
   });
   await stop();
-  // A recording that was active when the service stopped must not trust the
-  // record's retained busy flag after a restart: that turn ended meanwhile.
   records.set('ses_crashed', record('ses_crashed'));
   await start();
   await burst('ses_crashed');
@@ -193,13 +185,9 @@ try {
     assert.ok(parent.subagents.count >= 1);
   });
   await stop();
-  // A missed success event leaves the collector working; a discovery read of an
-  // idle record must settle it, even though that record is older than 15 s.
   records.set('ses_stale_idle', record('ses_stale_idle'));
   await start();
   await burst('ses_stale_idle');
-  // The record is written after the last event, then goes stale: the exact
-  // shape that used to pin the graph live forever.
   records.set('ses_stale_idle', { ...record('ses_stale_idle'), time: { created: started - 60_000, updated: Date.now(), busy: Date.now() - 5_000, idle: Date.now() - 1_000 } });
   await delay(900);
   const staleIdle = await state('ses_stale_idle');
@@ -209,8 +197,6 @@ try {
   });
   await stop();
 
-  // A recording saved as active before an abrupt stop must settle beside its
-  // last sample, not at the moment it is reopened (an empty 60 s window).
   const seedDir = await mkdtemp(path.join(os.tmpdir(), 'token-seed-'));
   const seedStore = (await import('../service/src/recordings.js')).createRecordingStore({ dataDir: seedDir });
   const lastSample = Date.now() - 20 * 60_000;
@@ -221,7 +207,7 @@ try {
   }, Date.now());
   await seedStore.flush();
   const keptDir = dir;
-  dir = seedDir; // start() reads this directory from now on
+  dir = seedDir;
   records.clear();
   records.set('ses_seeded_old', { ...record('ses_seeded_old'), time: { created: lastSample - 60_000, updated: lastSample, busy: lastSample, idle: null } });
   await start();
@@ -231,15 +217,12 @@ try {
     assert.equal(seeded.recording.state, 'saved');
     assert.ok(seeded.recording.endedAt - lastAt < 1000);
     assert.ok(seeded.series.v.length >= 2);
-    // The pre-fix record ended high; a finished graph must settle to zero.
     assert.equal(seeded.series.v.at(-1), 0);
   });
   await stop();
   await rm(seedDir, { recursive: true, force: true });
   dir = keptDir;
 
-  // A deleted session settles instead of holding a live graph forever. One
-  // service: the burst runs, then the session disappears from OpenCode.
   records.clear();
   records.set('ses_deleted', record('ses_deleted'));
   await start();
@@ -253,7 +236,6 @@ try {
   });
   await stop();
 
-  // A permission wait is not generation: no flat "recorded graph" and no slot.
   records.set('ses_perm', record('ses_perm'));
   await start();
   event('ses_perm', 'permission.asked', { permissionID: 'p1' });
@@ -269,8 +251,6 @@ try {
   });
   await stop();
 
-  // While a restored recording waits for its record read, an idle graph must
-  // still emit zero samples, or its last rate is held as a long line.
   await stop();
   const pendingSeed = createRecordingStore({ dataDir: dir });
   pendingSeed.capture({

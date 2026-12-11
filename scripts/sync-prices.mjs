@@ -1,16 +1,3 @@
-// Generate the committed price snapshot from models.dev.
-//
-//   node scripts/sync-prices.mjs          rewrite shared/price-book.js
-//   node scripts/sync-prices.mjs --check  exit 1 when the committed file differs,
-//                                         naming each model that moved (exit 2:
-//                                         models.dev did not answer)
-//
-// The service never touches the network: a price change is a release, and this
-// script is run by hand when one happens. It is not part of `npm run verify`.
-//
-// Attribution: rates come from https://models.dev (MIT), filtered to the six
-// providers the meter prices. Only public list prices are kept: no credentials,
-// no conversation data, no runtime URLs.
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -42,7 +29,6 @@ const existing = (() => {
   }
 })();
 
-// --check must not fail only because a day passed since the snapshot was made.
 const checkedAt = check ? (existing?.match(/^ {2}"checkedAt": "([^"]+)",$/m)?.[1] ?? today) : today;
 
 let api;
@@ -62,8 +48,6 @@ if (check) {
     console.log('sync-prices: committed book matches models.dev');
     process.exit(0);
   }
-  // Say what moved, not only that something did: a scheduled check is read by
-  // a person deciding whether a price change is worth a release.
   const committed = existing ? (await import(pathToFileURL(TARGET).href)).PRICE_BOOK : null;
   const lines = diffBooks(committed, buildPriceBook(api, checkedAt));
   for (const line of lines) console.error(line);

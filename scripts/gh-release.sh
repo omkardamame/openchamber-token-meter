@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Publish the GitHub Release for a tag from its CHANGELOG section.
-#
-# Run it after `git push origin main && git push origin vX.Y.Z`. A release that
-# already exists is edited, so running it twice is harmless. `--print` shows the
-# notes and touches nothing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

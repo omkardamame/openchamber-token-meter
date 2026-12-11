@@ -1,5 +1,3 @@
-// The eight numbers both surfaces show, in one place: the panel and the Work
-// Status section are the same grid at different sizes.
 import { el } from './dom.js';
 import { compact, percent, seconds } from './summary.js';
 
@@ -19,7 +17,6 @@ export const CELLS = [
   },
 ];
 
-/** The dot inside the header: what the session is doing, in one word. */
 const DOT_STATE = {
   streaming: 'streaming',
   tool: 'tool',
@@ -31,7 +28,6 @@ const DOT_STATE = {
 
 export const dotState = (status) => DOT_STATE[status] ?? 'idle';
 
-/** Build the grid once; `paintCells` fills it on every answer. */
 export function mountCells(grid) {
   const nodes = new Map();
   grid.textContent = '';

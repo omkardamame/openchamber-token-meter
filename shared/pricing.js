@@ -1,13 +1,3 @@
-// Time-of-day tariffs the meter can name.
-//
-// The same DeepSeek model can be billed by OpenCode Go or by DeepSeek's own
-// API. Both publish two tiers, but the provider ids, model ids and holiday
-// rule differ. A provider we do not know gets no tariff: the meter shows the
-// rate recovered from that provider's own step costs instead of applying
-// someone else's card. Only a flat-priced provider needs no entry here.
-//
-// Cards checked against https://opencode.ai/docs/go and
-// https://api-docs.deepseek.com/quick_start/pricing/ on 2026-11-13.
 
 const UTC_WEEKDAY = {
   windows: [
@@ -18,9 +8,6 @@ const UTC_WEEKDAY = {
   holidays: null,
 };
 
-// Chinese public holidays 2026, off-peak in full on DeepSeek's own API. Peak
-// windows are 09:00–12:00 and 14:00–18:00 China Standard Time, so inside every
-// window the UTC date and the Chinese date are the same day.
 const CN_HOLIDAY_RANGES = [
   ['2026-01-01', '2026-01-03'],
   ['2026-02-15', '2026-02-23'],
@@ -73,16 +60,11 @@ const TIME_TARIFFS = {
   'deepseek/deepseek-v4-pro': pro(UTC_WEEKDAY_CN),
 };
 
-/** The published time tariff for a provider/model pair, or null for a flat model. */
 export function timeTariff(provider, model) {
   if (!provider || !model) return null;
   return TIME_TARIFFS[`${provider}/${model}`] ?? null;
 }
 
-/**
- * True when `at` falls inside a peak window. Windows are UTC hours, end-
- * exclusive; weekends and the schedule's holidays are off-peak.
- */
 export function isPeakAt(at, schedule = UTC_WEEKDAY) {
   const date = new Date(Number(at));
   if (!Number.isFinite(date.getTime())) return false;
@@ -102,12 +84,6 @@ const scale = (rates, factor) => ({
   cacheRead: Math.round(rates.cacheRead * factor * 1e6) / 1e6,
 });
 
-/**
- * The two sides of a tariff to draw. Recovered step rates win when they match
- * one side of the published card; otherwise the card is the answer. A session
- * that only ever ran at peak recovers the peak side, and matching it stops the
- * meter from doubling an already-peak rate.
- */
 export function tariffTiers(tariff, rates = null) {
   const card = {
     source: 'card',
@@ -125,8 +101,5 @@ export function tariffTiers(tariff, rates = null) {
   if (atOffPeak) {
     return { source: 'recovered', offPeak: pick(rates), peak: scale(rates, tariff.peakMultiplier) };
   }
-  // A fit that matches neither side is a session spanning both windows, or a
-  // provider whose price moved. Either way the card is the answer: scaling a
-  // fit by 2x would print a tariff nobody published.
   return card;
 }

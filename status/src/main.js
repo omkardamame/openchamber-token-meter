@@ -11,8 +11,6 @@ const root = document.querySelector('#root');
 if (!root) throw new Error('Missing #root');
 
 const POLL_MS = 500;
-// An idle spark only slides sideways: at this width 200 ms is sub-pixel, so it
-// redraws at 5 fps instead of at the display rate (issue #1).
 const IDLE_DRAW_MS = 200;
 
 let sessionId = null;
@@ -40,16 +38,9 @@ let lastRounded = -1;
 let streamingNow = false;
 let lastTier = '';
 
-// The same rule as the panel: a reader who asked for less motion reads the
-// measured number, drawn without the easing travel.
 const REDUCED_MOTION =
   typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/**
- * Same easing as the panel: the value is measured, the movement is drawn. The
- * colour follows the number on screen, not the target, so the two never
- * disagree.
- */
 function animateSpeed(dt) {
   if (!ui) return;
   shownTps = REDUCED_MOTION ? targetTps : easeToward(shownTps, targetTps, dt);
@@ -61,13 +52,6 @@ function animateSpeed(dt) {
   paintTier();
 }
 
-/**
- * Colour the headline by its tier. This runs on every animation frame, so it
- * writes the attribute only when the tier changes. It classifies the rounded
- * number, the digits on screen, so colour and value turn together at 20/50/90/
- * 150. A quiet or idle rate carries no tier and keeps the neutral text colour:
- * a resting 0 is not a slow stream.
- */
 function paintTier() {
   const tier = ui && streamingNow && lastRounded >= 0 ? speedTier(lastRounded) : '';
   if (tier === lastTier) return;
@@ -76,17 +60,10 @@ function paintTier() {
   else delete ui.tps.dataset.tier;
 }
 
-/** The host's clock at the last answer, advanced by the time since it arrived. */
 function projectedNow(data) {
   return (data.generatedAt || Date.now()) + Math.min(1500, performance.now() - receivedAt);
 }
 
-/**
- * The section is exactly as tall as its content, whatever the labels say today.
- * It measures #root, which carries no height of its own: measuring a root that
- * stretches to the frame would feed the frame's height back into the next
- * measurement and the section would creep taller on every render.
- */
 function fitHeight() {
   const content = ui?.app ? ui.app.scrollHeight : 0;
   const noticeHeight = notice ? notice.scrollHeight : 0;
@@ -95,7 +72,6 @@ function fitHeight() {
   if (next === lastHeight) return;
   lastHeight = next;
   void host.setHeight(next).catch((error) => {
-    // An older host may not resize sections; say so once, never silently.
     if (lastHeight === next) lastHeight = 0;
     console.warn('token meter: setHeight was refused', error);
   });
@@ -133,7 +109,6 @@ function drawSpark(data) {
   const width = Math.max(60, svg.clientWidth || 120);
   const height = 30;
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-  // Keep the SVG tree: display-rate animation only changes path attributes.
   if (!sparkNodes) {
     svg.innerHTML = `<defs><linearGradient id="tm-spark-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--oc-primary)" stop-opacity="0.4" /><stop offset="100%" stop-color="var(--oc-primary)" stop-opacity="0" /></linearGradient></defs>` +
       `<line data-role="spark-baseline" x1="0" y1="29" y2="29" stroke="var(--oc-primary)" stroke-width="1.2" opacity="0.4" />` +
@@ -149,7 +124,6 @@ function drawSpark(data) {
   const now = projectedNow(data);
   const from = now - 60_000;
   const visible = series.filter((point) => point.t >= from && point.t <= now);
-  // Retain this compact chart's typical-rate scale; the rail uses a peak axis.
   const ranked = visible.map((point) => point.v).sort((a, b) => a - b);
   const typical = ranked.length ? ranked[Math.min(ranked.length - 1, Math.floor(ranked.length * 0.92))] : 0;
   const at = performance.now();
@@ -176,9 +150,6 @@ function drawSpark(data) {
       y: height - 1 - point.v * (height - 3),
     };
   });
-  // The same monotone curve as the panel: the spark shows the shape of a
-  // measured rate, so it must not draw a number the service never reported. The
-  // fill hangs from the curve down to the bottom edge.
   const line = smoothPath(points);
   const first = points[0];
   const last = points[points.length - 1];
@@ -201,8 +172,6 @@ function render(data) {
         body: data.error || 'Allow the extension in Settings → Extensions.',
       });
     }
-    // The banner is part of the section; without this the host keeps the old
-    // height and clips the last row. Measure again after layout settles.
     fitHeight();
     requestAnimationFrame(fitHeight);
     return;
@@ -230,8 +199,6 @@ function render(data) {
     ui.lastRest.textContent = data.live?.subagent ? 'subagent tool' : 'running a tool';
   } else if (lastStep?.tps) {
     ui.lastRate.textContent = `last ${Math.round(lastStep.tps)} t/s`;
-    // Classify the digits on screen, exactly like the headline, so a 19.6 t/s
-    // step printed as "20" is not coloured as a slow rate.
     ui.lastRate.dataset.tier = speedTier(Math.round(lastStep.tps));
     ui.lastRest.textContent = lastSub;
   } else {
@@ -252,16 +219,10 @@ async function poll() {
     const result = await host.serviceRequest({
       method: 'GET',
       path: '/state',
-      // The status surface needs counters and the fine series only; the
-      // service leaves the step list and the zoomed-out series off the answer.
       query: { session: asked, steps: String(lastStepsSeq), surface: 'status' },
     });
-    // The section may have moved to another session while this was in flight;
-    // the answer is about the session that left and must not paint.
     if (asked !== sessionId) return;
     const data = JSON.parse(result.body);
-    // This surface draws no steps: it keeps the sequence only, so the service
-    // leaves the list off the answer.
     if (typeof data.stepsSeq === 'number') lastStepsSeq = data.stepsSeq;
     data.points = seriesPoints(data);
     current = data;
@@ -298,8 +259,6 @@ function stopPolling() {
 function startPolling() {
   stopPolling();
   if (!sessionId) return;
-  // A poll already in flight when the session changes must not schedule a
-  // second chain: two chains meant two requests per tick.
   const generation = pollGeneration;
   const loop = async () => {
     if (generation !== pollGeneration) return;
@@ -321,19 +280,13 @@ host.onReady((ctx) => {
       if (current) drawSpark(current);
     });
     observer.observe(ui.spark);
-    // Match the rail graph and the eased digits at the display's own cadence.
     let lastFrame = 0;
     const paint = (stamp) => {
       requestAnimationFrame(paint);
       const dt = lastFrame ? Math.min(200, stamp - lastFrame) : 16;
       lastFrame = stamp;
-      // Same limit as the panel: Electron may not report an app-hidden window,
-      // so an idle spark there is bounded by the idle clock, not stopped.
       if (!document.hidden) {
         animateSpeed(dt);
-        // A working session follows the display clock; an idle spark only
-        // scrolls sideways, so it draws on the idle clock (issue #1). A poll
-        // answer still draws on arrival through render().
         const at = performance.now();
         if (current && !REDUCED_MOTION && drawDue(streamingNow, lastIdleDrawAt, at, IDLE_DRAW_MS)) {
           lastIdleDrawAt = at;
@@ -346,8 +299,6 @@ host.onReady((ctx) => {
   }
   const nextSession = ctx.session?.id ?? null;
   if (nextSession === sessionId) return;
-  // Same reset as the panel: no digits, tier, spark scale or last-step line
-  // from the previous session may survive the switch.
   targetTps = 0;
   shownTps = 0;
   lastRounded = 0;
@@ -360,22 +311,17 @@ host.onReady((ctx) => {
   ui.lastRate.textContent = '';
   ui.lastRest.textContent = 'no finished step yet';
   delete ui.lastRate.dataset.tier;
-  // A breathing dot belongs to the session that left until the first answer.
   ui.dot.dataset.state = dotState('idle');
   lastStepsSeq = -1;
   sessionId = nextSession;
   current = null;
   clearNotice();
-  // The cells describe the session that left; painted empty, they cannot sit
-  // under the new session's name until its first answer lands.
   paintCells(cellNodes, {});
   drawSpark({ points: [] });
   fitHeight();
   if (!sessionId) {
     stopPolling();
     ui.app.style.display = 'none';
-    // The host still draws the section title, so say why the body is empty
-    // instead of handing it a blank box.
     if (!banner) notice.replaceChildren(el('span', 'empty-note', 'Open a chat to read its usage.'));
     fitHeight();
     return;

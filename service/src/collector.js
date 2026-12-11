@@ -1,5 +1,3 @@
-// Aggregates token usage for one session from OpenCode's own API and event stream.
-// No DOM, no host: the server in ./main.js hands it an `apiGet` function.
 import { ratesOf } from '../../shared/chart.js';
 import { isPeakAt, tariffTiers, timeTariff } from '../../shared/pricing.js';
 import { computeApiValue, resolvePrice } from '../../shared/price-resolve.js';
@@ -8,29 +6,16 @@ const HISTORY_PAGES = 20;
 const HISTORY_PAGE_SIZE = 100;
 const MAX_STEPS = 1000;
 const SERIES_POINTS = 240;
-// The coarse ring behind the live one: one bucket per second, five minutes of
-// it, so the panel can zoom the chart out from 60 s to 5 min.
 const LONG_POINTS = 300;
-// Below a minute of buckets the live series already covers the window, and the
-// coarse one would only repeat it.
 const LONG_MIN_POINTS = 61;
 const SERIES_INTERVAL_MS = 250;
 const LONG_BUCKET_MS = 1000;
 const LIVE_WINDOW_MS = 3_000;
 const DEFAULT_CHARS_PER_TOKEN = 0.28;
-// A tool's argument JSON follows a schema, not a thought: past this many
-// characters per call it stops saying anything about generation speed.
 const TOOL_CHARS_MAX = 200;
-// Which subagent states still count as working, best first for the list.
 const SUBAGENT_RANK = { streaming: 0, tool: 1, 'waiting-permission': 2, 'waiting-question': 2 };
-// How many tree members the roster carries. The list is drawn, not scrolled to
-// the end, and a delegating turn can name dozens.
 const ROSTER_CAP = 200;
-// A subagent is worth listing for an hour after it last moved. Past that the
-// roster is a museum, and every entry is a read the tree does not need.
 const ROSTER_TTL_MS = 60 * 60_000;
-// The chart's own hour: ten-second buckets, 360 of them. A second-granular hour
-// would be 3,600 numbers on every poll; this is 2 KB.
 const WIDE_POINTS = 360;
 const WIDE_BUCKET_MS = 10_000;
 
@@ -77,51 +62,32 @@ const emptyTotals = () => ({
 export function createCollector(id) {
   return {
     id,
-    // A subagent's session names its parent; the service fills this in when it
-    // learns the lineage. A watched parent's numbers are the sum of its tree.
     parentId: null,
-    // The session's own title, for the rail panel's subagent list.
     title: null,
     watched: false,
     watchedAt: 0,
     lineageAt: 0,
     lineageTriedAt: 0,
     lineageLoading: false,
-    // The model the session is running, for the recovered cost rates, and the
-    // provider that bills it, for a time-of-day tariff when it has one.
     model: null,
     provider: null,
     status: 'idle',
-    // How many tool calls are running right now. A turn can run two at once,
-    // and the first to finish must not hand the status back while the other
-    // is still running.
     pendingTools: 0,
     error: null,
     totals: emptyTotals(),
-    // Reasoning tokens split out of `output` when the provider reports none
-    // (reasoning === 0) but reasoning text streamed. Settled steps accumulate
-    // here; snapshot() splits them back out of output without double-counting.
     estimatedReasoning: 0,
     totalsFrom: 'history',
     steps: [],
     stepsSeq: 0,
-    // The full history count, even when steps is capped at 1000.
     knownSteps: 0,
     series: [],
-    // One bucket per second: { t: start of that second, sum, n }. The average
-    // is worked out when the snapshot is built, so a bucket stays one object.
     seriesLong: [],
-    // One bucket per ten seconds: { t, sum, n }, an hour at most.
     seriesWide: [],
     chars: [],
     charsPerToken: DEFAULT_CHARS_PER_TOKEN,
-    stream: null, // { started, streamed, messageID, chars, firstOutputAt, startedAt, toolChars, toolCharsRaw, reasoningChars, hadTool, deltaParts }
-    // Fallback dedup set for parts that streamed before a collector opened
-    // mid-step (stream is null), so an `.ended` never double-counts a `.delta`.
+    stream: null,
     deltaParts: new Set(),
     turnActive: false,
-    // When the current or last user turn began, for the last-turn cost. The
-    // service fills it from the last user message when it opens mid-turn.
     turnStartedAt: 0,
     turnStartTriedAt: 0,
     turnStartLoading: false,
@@ -130,14 +96,9 @@ export function createCollector(id) {
     lastStep: null,
     historyAt: 0,
     historyPartial: false,
-    // True when the first-load deadline cut the history short. The service then
-    // retries it once the turn is quiet, instead of leaving it wrong for the
-    // five minutes until the reconcile.
     historyCut: false,
     historyTriedAt: 0,
     loading: null,
-    // The merged, sorted step list and what snapshot() derives from it; built
-    // again only when a member's step list changes.
     derived: null,
     touchedAt: Date.now(),
   };
@@ -147,7 +108,6 @@ export function wantsEvent(type) {
   return LIVE_TYPES.has(type);
 }
 
-/** The part a text, reasoning or tool-input event belongs to. */
 function partKey(type, data) {
   const kind = type.includes('reasoning') ? 'reasoning' : type.includes('tool.input') ? 'tool' : 'text';
   return `${kind}:${data.assistantMessageID ?? ''}:${data.ordinal ?? data.id ?? ''}`;
@@ -155,8 +115,6 @@ function partKey(type, data) {
 
 function addChars(collector, type, data, at) {
   const delta = type.endsWith('.delta');
-  // `session.tool.input.ended` may carry the whole argument in `data.input`
-  // (a string or an object) instead of `data.text`; measure whichever arrived.
   let n;
   if (delta) {
     n = typeof data.delta === 'string' ? data.delta.length : 0;
@@ -169,17 +127,10 @@ function addChars(collector, type, data, at) {
     n = typeof data.text === 'string' ? data.text.length : 0;
   }
   if (!n) return;
-  // A part that streamed its deltas already counted them; its ended event then
-  // repeats the whole text (measured: 215 delta chars, 215 ended chars). Add
-  // only parts that arrive whole, as some providers send them. When the
-  // collector opened mid-step there is no stream yet, so fall back to a
-  // collector-level set and never double-count a `.delta` behind its `.ended`.
   const parts = collector.stream ? (collector.stream.deltaParts ??= new Set()) : (collector.deltaParts ??= new Set());
   const key = partKey(type, data);
   if (!delta && parts.has(key)) return;
   if (delta) parts.add(key);
-  // Reasoning characters are counted on their own so a step whose provider
-  // reports no reasoning_tokens can still split them out of `output` later.
   if (
     collector.stream &&
     (type === 'session.reasoning.delta' || type === 'session.reasoning.ended') &&
@@ -190,16 +141,11 @@ function addChars(collector, type, data, at) {
   const isTool = type === 'session.tool.input.delta' || type === 'session.tool.input.ended';
   if (isTool) {
     if (!collector.stream) return;
-    // The rolling window stays capped per tool call, but the calibration total
-    // must not be: a 10k-char write call is ~2500 output tokens, and capping the
-    // counted chars to 200 poisoned `calibrate()` into a huge ratio.
     collector.stream.toolCharsRaw += n;
     const toolKey = typeof data.id === 'string' ? data.id : 'tool';
     const used = collector.stream.toolChars.get(toolKey) ?? 0;
     const capped = Math.min(n, Math.max(0, TOOL_CHARS_MAX - used));
     collector.stream.toolChars.set(toolKey, used + capped);
-    // Even a fully-capped call (capped === 0) still feeds the uncapped
-    // calibration total, but adds no zero-char bucket to the window.
     addWindowChars(collector, data, capped, at, n);
     return;
   }
@@ -207,9 +153,6 @@ function addChars(collector, type, data, at) {
 }
 
 function addWindowChars(collector, data, windowN, at, rawN = windowN) {
-  // `stream.chars` is the calibration total and stays uncapped; the rolling
-  // `chars` window is the rate source and stays capped (windowN). A part that
-  // arrived with no message id still belongs to the open stream.
   if (collector.stream) {
     if (typeof data.assistantMessageID === 'string' && !collector.stream.messageID) {
       collector.stream.messageID = data.assistantMessageID;
@@ -218,11 +161,7 @@ function addWindowChars(collector, data, windowN, at, rawN = windowN) {
       collector.stream.chars += rawN;
     }
   }
-  // A zero-width entry would add nothing to the rate; skip the push but keep the
-  // uncapped calibration total above.
   if (windowN > 0) {
-    // The window scan breaks at the first old bucket, so the array has to stay
-    // sorted even if a re-delivered event carries an earlier timestamp.
     const previous = collector.chars[collector.chars.length - 1];
     const t = previous && previous.t > at ? previous.t : at;
     collector.chars.push({ t, n: windowN });
@@ -269,22 +208,12 @@ function sameShape(tokens) {
 
 function calibrate(collector, chars, tokens, allowOverOne = false) {
   if (!chars || !tokens) return;
-  // tokens per character, so chars/s × this = tokens/s.
-  // Above 1 is real only when the provider explicitly reported hidden or
-  // encrypted reasoning tokens: its stream then carries many tokens for each
-  // visible character. Without that report a ratio above 1 means the counted
-  // chars are missing (a capped tool call, a message with no body), so clamp it.
   const ratio = tokens / chars;
   if (!Number.isFinite(ratio) || ratio <= 0) return;
   const clamped = Math.min(allowOverOne ? 6 : 1, Math.max(0.02, ratio));
   collector.charsPerToken = collector.charsPerToken * 0.7 + clamped * 0.3;
 }
 
-/**
- * A cumulative reading raises a counter and never lowers it: OpenCode's usage
- * record and the live event stream differ by a rounding step, and a running
- * meter may not fall back on that. `cost` and `steps` join when given.
- */
 function raisedTotals(current, shape, cost = null, steps = null) {
   return {
     input: Math.max(current.input, shape.input),
@@ -297,17 +226,8 @@ function raisedTotals(current, shape, cost = null, steps = null) {
   };
 }
 
-/**
- * Seed a session from OpenCode's own record (the shape `/api/session` and
- * `/api/session/{id}` answer): its `tokens` and `cost` are cumulative and hold
- * that session's own work only. A child's record therefore carries everything
- * a subagent did before the meter was pointed at its parent, and summing the
- * records of a tree does not count a step twice.
- */
 export function applyRecord(collector, record) {
   if (!record) return;
-  // OpenCode's own "last touched" for this session. The scanner's own timestamp
-  // says when it last looked, which never ages, so it cannot decide this.
   const updated = record.time?.updated ?? record.time?.created;
   if (typeof updated === 'number' && updated > (collector.recordUpdatedAt ?? 0)) {
     collector.recordUpdatedAt = updated;
@@ -319,16 +239,9 @@ export function applyRecord(collector, record) {
   const idle = record.time?.idle;
   const working = Boolean(busy && (!idle || busy > idle));
   if (working) {
-    // A session is working when it went busy after it last went idle. It may be
-    // streaming or running a tool; the next event says which, and until then a
-    // live rate of zero with a breathing dot is the honest reading.
     if (collector.status === 'idle') collector.status = 'streaming';
     collector.turnActive = true;
   } else if (collector.status !== 'failed') {
-    // The record says the session is not running. A missed event (a reconnect
-    // or the 55 s stream cut) must not leave the dot breathing or a tool glow
-    // forever. An in-flight step is left alone unless the record went idle
-    // after that step started, which makes the step stale too.
     const staleStream = Boolean(collector.stream && idle && collector.stream.startedAt && idle > collector.stream.startedAt);
     if (!collector.stream || staleStream) {
       collector.status = 'idle';
@@ -344,23 +257,12 @@ export function applyRecord(collector, record) {
 }
 
 function pushStep(collector, step) {
-  // A step that generated nothing (input only) still carries cost and tokens;
-  // history keeps it, so the live path must too. Only a truly empty step skips.
   if (!(step.total > 0)) return;
   collector.stepsSeq += 1;
   collector.steps.push(step);
   if (collector.steps.length > MAX_STEPS) collector.steps.splice(0, collector.steps.length - MAX_STEPS);
 }
 
-/**
- * The span a step actually generated in: its text and reasoning parts, from the
- * first one's start to the last one's end.
- *
- * `time.streamed - time.created` looks like the same thing and is not: created
- * is when the request went out, so the difference swallows the wait for the
- * first token (17 s in one measured step here) and, on a tool call, the tool's
- * own run. Using it reported 25 tok/s for a turn the app measured at 155.
- */
 function partSpan(message) {
   const parts = Array.isArray(message?.content) ? message.content : [];
   let start = 0;
@@ -372,10 +274,6 @@ function partSpan(message) {
       if (typeof time.created === 'number' && (!start || time.created < start)) start = time.created;
       if (typeof time.completed === 'number' && time.completed > end) end = time.completed;
     } else if (part?.type === 'tool') {
-      // A tool call is generated before it runs. Its input stream is the step's
-      // output, but `ran` and `completed` are the tool's own run; using them
-      // counted the run against the model. Measure to the end of the model's
-      // stream instead, as the live path does.
       tool = true;
       if (typeof time.created === 'number' && (!start || time.created < start)) start = time.created;
     }
@@ -405,26 +303,12 @@ function stepFromMessage(message, estReasoning = 0) {
     ms,
     tps: ms > 150 ? Math.round((output / ms) * 1000 * 10) / 10 : null,
     ttftMs: span ? Math.max(0, span.start - created) : null,
-    // A step the user stopped keeps its tokens in the totals, but its span
-    // includes the time after the stop, so it cannot say anything about speed.
     aborted: Boolean(message.error),
     measured: true,
-    // Reasoning tokens split out of `output` when the provider reported none.
-    // Internal only: snapshot()'s wire rows never carry it (the page test pins
-    // the exact wire keys).
     estReasoning,
   };
 }
 
-/**
- * Rebuild a collector from its history.
- *
- * `stepsOnly` is for a subagent collector: its totals come from OpenCode's
- * cumulative usage record, which is exact, while its history is read for the
- * per-step chart. The pages carry at most `HISTORY_PAGES × HISTORY_PAGE_SIZE`
- * steps, so a very long subagent's history must not replace the exact record
- * with a partial sum.
- */
 export async function loadHistory(collector, apiGet, deadline = 0, { stepsOnly = false } = {}) {
   if (collector.loading) return collector.loading;
   collector.historyTriedAt = Date.now();
@@ -432,17 +316,13 @@ export async function loadHistory(collector, apiGet, deadline = 0, { stepsOnly =
     const messages = [];
     let cursor = null;
     let complete = true;
-    // The deadline is the only cut the service retries on its own.
     let cutByDeadline = false;
     for (let page = 0; page < HISTORY_PAGES; page += 1) {
-      // The first request must answer before the host's 20 s timeout, so a long
-      // session loads what fits and reconciles the rest on a later poll.
       if (deadline && Date.now() > deadline) {
         complete = false;
         cutByDeadline = true;
         break;
       }
-      // A cursor already carries the order: OpenCode answers 400 when both are sent.
       const query = new URLSearchParams({ type: 'assistant', limit: String(HISTORY_PAGE_SIZE) });
       if (cursor) query.set('cursor', cursor);
       else query.set('order', 'desc');
@@ -452,18 +332,11 @@ export async function loadHistory(collector, apiGet, deadline = 0, { stepsOnly =
       cursor = answer?.cursor?.next ?? null;
       if (!cursor || data.length === 0) break;
     }
-    // The page cap or the first-load deadline leaves a cursor behind: the
-    // totals and step count are a lower bound until the next reconcile.
     if (cursor) complete = false;
     messages.sort((a, b) => (a?.time?.created ?? 0) - (b?.time?.created ?? 0));
 
     const totals = emptyTotals();
     const steps = [];
-    // Calibration reads only messages that actually streamed a body: one with
-    // tokens but no part would add output tokens over zero chars and inflate the
-    // ratio. `hasReportedReasoning` decides whether calibrate may go above one
-    // token per visible character (an explicit reasoning report is the only
-    // honest reason for that).
     let calibChars = 0;
     let calibTokens = 0;
     let hasReportedReasoning = false;
@@ -479,9 +352,6 @@ export async function loadHistory(collector, apiGet, deadline = 0, { stepsOnly =
       totals.cost += typeof message.cost === 'number' ? message.cost : 0;
       totals.steps += 1;
       const split = messageCharsSplit(message);
-      // A provider that reports reasoning: 0 still folds the reasoning tokens
-      // into output; split them back out by the share of the message body that
-      // was reasoning, so Total out and Consumed stay conserved.
       let estReasoning = 0;
       if (shape.reasoning === 0 && shape.output > 0 && split.reasoning > 0 && split.total > 0) {
         estReasoning = Math.min(shape.output, Math.round(shape.output * (split.reasoning / split.total)));
@@ -497,19 +367,10 @@ export async function loadHistory(collector, apiGet, deadline = 0, { stepsOnly =
     }
     collector.knownSteps = Math.max(collector.knownSteps, totals.steps);
     if (!stepsOnly) {
-      // History fills what the live events missed. It covers at most
-      // HISTORY_PAGES × HISTORY_PAGE_SIZE steps, so it must not pull a counter
-      // back from a record or an event.
       const cumulative = collector.totalsFrom === 'usage';
       collector.totals = raisedTotals(collector.totals, totals, totals.cost, totals.steps);
-      // A cumulative reading stays cumulative: the next step may not be added on
-      // top of it, or it would be counted twice.
       if (!cumulative) collector.totalsFrom = 'history';
     }
-    // A step that ended a moment ago may not be in the history yet. Keep the
-    // live steps the collector already has, matched by message id, for a
-    // satellite and for the watched session alike: a first read during a turn
-    // must not erase the bar it just drew.
     const seen = new Set(steps.map((step) => step.id));
     let unseenEst = 0;
     for (const step of collector.steps) {
@@ -525,9 +386,6 @@ export async function loadHistory(collector, apiGet, deadline = 0, { stepsOnly =
     collector.stepsSeq += 1;
     collector.lastStep = [...collector.steps].reverse().find((step) => step.tps) ?? null;
     collector.lastTtftMs = [...collector.steps].reverse().find((step) => step.ttftMs > 0)?.ttftMs ?? null;
-    // Keep the larger estimate: history and the live steps each carry their own,
-    // and neither may erase or double-count the other (a stepsOnly subagent has
-    // exact record totals but still needs the split its steps carry).
     collector.estimatedReasoning = Math.max(collector.estimatedReasoning, histEstReasoning + unseenEst);
     if (calibTokens > 0 && calibChars > 0) calibrate(collector, calibChars, calibTokens, hasReportedReasoning);
     collector.historyPartial = !complete;
@@ -549,13 +407,6 @@ export async function loadHistory(collector, apiGet, deadline = 0, { stepsOnly =
   return run;
 }
 
-/**
- * How many characters a message's parts carry, split into the reasoning part
- * and the whole. A reasoning part's text is generated output the provider may
- * not report as `reasoning_tokens`; splitting it lets a step estimate how much
- * of `output` was really thinking without double-counting it. One walk, so the
- * total and the reasoning share the same part logic.
- */
 function messageCharsSplit(message) {
   let total = 0;
   let reasoning = 0;
@@ -590,23 +441,16 @@ export function applyEvent(collector, event) {
       collector.turnActive = true;
       collector.status = 'streaming';
       collector.error = null;
-      // The last-turn cost starts here. `started` is the request's own time;
-      // the event's created time is the fallback.
       collector.turnStartedAt = typeof data.started === 'number' ? data.started : at;
       return;
     case 'session.tool.called':
       collector.pendingTools += 1;
       collector.status = 'tool';
-      // A tool that ran without streaming any input still generated its
-      // argument as output tokens; remember it so the step end does not
-      // calibrate against chars that were never counted.
       if (collector.stream) collector.stream.hadTool = true;
       return;
     case 'session.tool.success':
     case 'session.tool.failed':
       collector.pendingTools = Math.max(0, collector.pendingTools - 1);
-      // The turn goes on after a tool: a second tool may still run, and even the
-      // last one hands back to the step that kept streaming behind it.
       if (collector.pendingTools === 0 && collector.status === 'tool') {
         collector.status = collector.stream || collector.turnActive ? 'streaming' : 'idle';
       }
@@ -635,8 +479,6 @@ export function applyEvent(collector, event) {
       return;
     case 'form.replied':
     case 'form.cancelled':
-      // Answering a form does not end the turn: it streams on as a permission
-      // reply does.
       if (collector.status === 'waiting-question') collector.status = collector.turnActive ? 'streaming' : 'idle';
       return;
     case 'session.step.started':
@@ -672,27 +514,16 @@ export function applyEvent(collector, event) {
       const stream = collector.stream;
       if (tokens) {
         const output = tokens.output + tokens.reasoning;
-        // A provider that reports reasoning: 0 folds the reasoning tokens into
-        // output while reasoning text streamed. Estimate the split so the step
-        // can show it without Total out or Consumed counting it twice. The
-        // estimate is stored on the step (never on the wire) and summed into
-        // estimatedReasoning; snapshot() does the actual split.
         let estReasoning = 0;
         if (tokens.reasoning === 0 && tokens.output > 0 && stream?.reasoningChars > 0) {
           if (stream.hadTool && stream.toolCharsRaw === 0) {
-            // The tool's argument was never streamed, so the only chars we saw
-            // are the reasoning's: price them at the learned rate.
             estReasoning = Math.min(tokens.output, Math.round(stream.reasoningChars * collector.charsPerToken));
           } else if (stream.chars > 0) {
-            // Share the step's output by the reasoning's share of the chars it
-            // streamed.
             estReasoning = Math.min(tokens.output, Math.round(tokens.output * (stream.reasoningChars / stream.chars)));
           } else {
             estReasoning = Math.min(tokens.output, Math.round(stream.reasoningChars * collector.charsPerToken));
           }
         }
-        // From the first streamed token to the end of the stream: the wait for
-        // the first token and any tool run stay out of the rate.
         const startedAt = stream?.firstOutputAt ?? stream?.started ?? at;
         const endAt = stream?.streamedAt ?? at;
         const ms = Math.max(0, endAt - startedAt);
@@ -716,9 +547,6 @@ export function applyEvent(collector, event) {
         const known = step.id && collector.steps.some((item) => item.id === step.id);
         if (!known) {
           pushStep(collector, step);
-          // A cumulative source (a usage event or a session record) already
-          // counts every finished step. Adding this one would count it twice;
-          // its own usage event lands right behind it and keeps the total moving.
           if (collector.totalsFrom !== 'usage') {
             collector.totals = {
               input: collector.totals.input + tokens.input,
@@ -735,9 +563,6 @@ export function applyEvent(collector, event) {
           }
           collector.estimatedReasoning += estReasoning;
         }
-        // Calibrate only on chars that were really counted: a step whose tool
-        // input never streamed is missing output tokens, and a capped tool call
-        // would otherwise drive the ratio through the roof.
         if (stream?.chars > 0 && !(stream.hadTool && stream.toolCharsRaw === 0)) {
           calibrate(collector, stream.chars, output, tokens.reasoning > 0);
         }
@@ -751,10 +576,6 @@ export function applyEvent(collector, event) {
     case 'session.usage.updated':
     case 'session.usage.recorded': {
       if (!data.tokens) return;
-      // OpenCode's per-session usage and the sum of its own per-message tokens
-      // differ by a rounding step (measured: 0.02% of input, 0.5% of cost). A
-      // running meter may not fall back on a rounding difference, so each
-      // counter keeps the larger of the two readings.
       collector.totals = raisedTotals(collector.totals, sameShape(data.tokens), data.cost, collector.steps.length);
       collector.totalsFrom = 'usage';
       return;
@@ -765,22 +586,11 @@ export function applyEvent(collector, event) {
   }
 }
 
-/**
- * One session's share of the live rate: the characters it streamed in the last
- * three seconds, times its own learned ratio. Each collector keeps its own
- * line, because a subagent may run a different model from its parent.
- */
 function memberRate(collector, now) {
   if (collector.status !== 'streaming') return 0;
   return (charsInWindow(collector, now) / (LIVE_WINDOW_MS / 1000)) * collector.charsPerToken;
 }
 
-/**
- * Add one live sample to the coarse ring. The bucket is the second the sample
- * fell in, and its value is the average of the samples that landed there: a
- * faster or slower tick cadence changes how many samples a bucket holds, never
- * how long the ring covers.
- */
 function addWideBucket(collector, now, value) {
   const t = now - (now % WIDE_BUCKET_MS);
   const last = collector.seriesWide[collector.seriesWide.length - 1];
@@ -799,8 +609,6 @@ function addWideBucket(collector, now, value) {
 function addLongBucket(collector, now, value) {
   const t = now - (now % LONG_BUCKET_MS);
   const last = collector.seriesLong[collector.seriesLong.length - 1];
-  // A backwards clock step must not append a second bucket with the same t: the
-  // curve's tangents divide by dx, so one duplicate erases the whole path.
   if (last && last.t > t) return;
   if (last && last.t === t) {
     last.sum += value;
@@ -813,18 +621,10 @@ function addLongBucket(collector, now, value) {
   }
 }
 
-/**
- * `tree` is the session itself followed by every known descendant. A parent's
- * headline follows what its subagents stream, so a turn spent delegating does
- * not read as zero; hold it to one session by passing nothing.
- */
 function sample(collector, now, tree, force) {
   const streaming = tree.some((member) => member.status === 'streaming');
   const rate = streaming ? tree.reduce((sum, member) => sum + memberRate(member, now), 0) : 0;
   const last = collector.series[collector.series.length - 1];
-  // A forced sample is the settling point of a finished turn: it must land even
-  // when the last tick is younger than the cadence, or the saved curve freezes
-  // at whatever rate the turn happened to end on.
   if (!last || now - last.t >= SERIES_INTERVAL_MS || (force && now > last.t)) {
     const value = Math.round(rate * 10) / 10;
     collector.series.push({ t: now, v: value });
@@ -839,49 +639,25 @@ export function tick(collector, now = Date.now(), tree = [collector]) {
   return sample(collector, now, tree, false);
 }
 
-/** One sample regardless of the cadence gate, used to settle a finished turn. */
 export function tickFinal(collector, now = Date.now(), tree = [collector]) {
   return sample(collector, now, tree, true);
 }
 
-/**
- * What the whole tree did, and where the headline came from. A parent whose
- * subagent is generating is generating: the dot breathes, and the panel says
- * so instead of claiming the turn is idle.
- */
 function treeStatus(collector, tree) {
   const streaming = tree.some((member) => member.status === 'streaming');
   if (streaming && collector.status !== 'streaming') return { status: 'streaming', subagent: true };
   if (collector.status !== 'idle') return { status: collector.status, subagent: false };
-  // A subagent must not leave its parent reading "idle" while it waits on the
-  // user: the section can say that the turn is paused on a permission or a
-  // question, wherever in the tree it waits.
   const waiting = tree.find((member) => member.status === 'waiting-permission' || member.status === 'waiting-question');
   if (waiting) return { status: waiting.status, subagent: true };
   if (tree.some((member) => member.status === 'tool')) return { status: 'tool', subagent: true };
   return { status: collector.status, subagent: false };
 }
 
-/**
- * What a model charges per million tokens, recovered from OpenCode's own step
- * costs. Every finished step gives one equation:
- *
- *   cost × 1e6 = input·a + (output + thinking)·b + cacheRead·c
- *
- * Three unknowns, many steps, so a least-squares solve recovers a, b and c.
- * It is the provider's real linear price, not a table we carry; a provider with
- * tiers or a cache-write charge leaves a residual, and the rates are withheld
- * instead of guessed. Costs are exact in OpenCode's records (measured: the
- * recovered rates matched the model card to the cent).
- */
 function modelRates(steps, model, provider = null) {
   if (!model) return null;
   const rows = [];
   for (const step of steps) {
     if (step.model !== model || !(step.cost > 0)) continue;
-    // Two providers can run the same model id at different prices, so the fit
-    // belongs to one provider. A step that recorded no provider came from the
-    // collector it is read under, so it counts.
     if (provider && step.provider && step.provider !== provider) continue;
     const input = step.total - step.tokens;
     if (!(input >= 0) || !(step.cacheRead >= 0)) continue;
@@ -889,8 +665,6 @@ function modelRates(steps, model, provider = null) {
   }
   if (rows.length < 8 || !rows.some((row) => row[2] > 0)) return null;
   const n = 3;
-  // Scale each token column to unit RMS so a small output column is not lost
-  // in the conditioning of a large cache column.
   const scale = Array.from({ length: n }, (_, column) =>
     Math.sqrt(rows.reduce((sum, row) => sum + row[column] * row[column], 0) / rows.length),
   );
@@ -941,10 +715,6 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
   const totals = emptyTotals();
   for (const member of members) {
     totals.input += member.totals.input;
-    // A member whose provider reported reasoning tokens keeps them as they are.
-    // One that reported none folded them into `output`; split the estimate back
-    // out so Total out and Consumed stay conserved and nothing is counted twice.
-    // A still-streaming member shows its live reasoning at once.
     if (member.totals.reasoning > 0) {
       totals.output += member.totals.output;
       totals.reasoning += member.totals.reasoning;
@@ -959,16 +729,10 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
     totals.cost += member.totals.cost;
     totals.steps += member.totals.steps;
   }
-  // The merged list, the subagent set, the rates and the wire rows change only
-  // when a member's step list does, and this runs up to six times a second:
-  // build them once per key and keep them on the collector. The model can change
-  // while the steps do not, so its recovered rates are cached per model.
   const stepsKey = members.map((member) => `${member.id}:${member.seqEpoch ?? 0}:${member.stepsSeq}:${member.steps.length}`).join('|');
   let derived = collector.derived;
   if (derived?.key !== stepsKey) {
     const steps = [];
-    // Which member owns each child step, not just whether it is one: the panel
-    // filters the chart by member, so the id has to travel.
     const subOwner = new Map();
     for (const member of members) {
       for (const step of member.steps) {
@@ -978,9 +742,6 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
     }
     steps.sort((a, b) => a.at - b.at);
     const shownSteps = steps.slice(-MAX_STEPS);
-    // The main session's own steps, without any subagent's. A tree's average
-    // and peak can be moved by a child, so the panel can draw the main pair
-    // beside them; `main` travels only when the two actually differ.
     const mainSteps = steps.filter((step) => !subOwner.has(step));
     const rates = ratesOf(steps);
     const mainRates = mainSteps.length < steps.length ? ratesOf(mainSteps) : null;
@@ -991,17 +752,6 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
       shownSteps,
       rates,
       mainRates,
-      // The chart draws every step the meter keeps (1000 at most), and only when
-      // its sequence is stale. It reads seven fields: tokens, in, ms, tps,
-      // aborted, at and cost, plus `sub` on a subagent's step. Nothing else
-      // travels: the wire carried eleven fields for four the frame reads, which
-      // was two thirds of a 34 KB answer.
-      //
-      // `tokens` is what the step generated (output + reasoning), `total` its
-      // whole bill; `in` is the fresh input it read, `total - tokens`.
-      //
-      // This array is shared between answers, so a caller may drop the property
-      // from its own answer object but never sort or cut the array itself.
       wire: shownSteps.map((step) => ({
         tokens: step.tokens,
         in: Math.max(0, (step.total ?? step.tokens) - step.tokens),
@@ -1017,15 +767,8 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
     collector.derived = derived;
   }
   const { steps, subOwner, shownSteps, rates, mainRates, wire } = derived;
-  // The main pair travels one line at a time. A field is left out when the
-  // panel's whole-t/s label would print the same number as the tree's: a
-  // subagent that only moved the peak must not put a second `avg 148` line on
-  // the chart. The comparison is at display precision, which is what a reader
-  // sees; the wire keeps its tenths.
   let mainWire = null;
   if (mainRates && mainRates.peak > 0) {
-    // Compare what the panel will print: the wire rounds to tenths and the
-    // label rounds those to whole t/s, so compare the same two-step result.
     const round10 = (value) => Math.round(value * 10) / 10;
     const mainAvgWire = round10(mainRates.avg);
     const mainPeakWire = round10(mainRates.peak);
@@ -1043,21 +786,14 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
   const generated = totals.output + totals.reasoning;
   const consumed = prompt + generated;
   const totalCost = Math.round(totals.cost * 1e6) / 1e6;
-  // The session's own count, tree-wide: the history count, the kept list, or
-  // the full history a subagent read before its list was capped, whichever is
-  // largest.
   const stepsKnown = members.reduce(
     (sum, member) => sum + Math.max(member.totals.steps, member.steps.length, member.knownSteps),
     0,
   );
-  // The turn that is running, or the last one that ran. A step ended before the
-  // turn began belongs to an earlier turn; the root's start bounds the tree.
   let lastTurnCost = 0;
   let turnTokens = 0;
   let turnSteps = 0;
   let turnPeak = null;
-  // The turn's whole bill, the way `totals.consumed` reads the session's:
-  // prompt, generated, and both cache directions.
   let turnConsumed = 0;
   if (collector.turnStartedAt) {
     for (const step of steps) {
@@ -1073,10 +809,6 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
   lastTurnCost = Math.round(lastTurnCost * 1e6) / 1e6;
   const live = collector.series[collector.series.length - 1]?.v ?? 0;
   const streamer = members.find((member) => member.status === 'streaming' && member.ttftMs != null);
-  // The owner travels with the step. Looking it up in the step list missed a
-  // subagent's step the list never held: one with no output (not charted) or a
-  // re-delivered end event, whose object is a copy. Both read as the main
-  // session's.
   let lastStepRaw = null;
   let lastStepOwner = null;
   for (const member of members) {
@@ -1086,10 +818,6 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
     }
   }
   const model = collector.model ?? lastStepRaw?.model ?? null;
-  // A least-squares solve over every step is the most expensive thing here, and
-  // its inputs are the steps plus the model name, both already keyed above.
-  // The key carries the provider too: the same model id can be priced by two
-  // providers, and one provider's steps must not price the other's.
   const modelKey = `${collector.provider ?? ''}|${model ?? ''}`;
   let modelCostRates;
   if (derived.ratesByModel.has(modelKey)) {
@@ -1098,10 +826,6 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
     modelCostRates = modelRates(steps, model, collector.provider ?? null);
     derived.ratesByModel.set(modelKey, modelCostRates);
   }
-  // A model with a published time-of-day tariff gets both sides drawn, with
-  // the side that is active at `now` marked. A flat model has no tariff and
-  // keeps the one recovered rate line. When the fit fails on a provider with
-  // no schedule, say whether it ran out of steps or saw more than one price.
   const tariff = timeTariff(collector.provider, model);
   const tiers = tariff ? tariffTiers(tariff, modelCostRates) : null;
   const pricedSteps = steps.filter((step) => step.model === model && step.cost > 0);
@@ -1112,16 +836,10 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
       : pricedSteps.some((step) => step.cacheRead > 0)
         ? 'nonLinear'
         : 'noCache';
-  // API value: what these tokens would cost at list rates. Cached with the step
-  // list, because it depends on the steps, the book and the recovered fit, and
-  // never on the clock: the six-per-second snapshot only filters the turn.
   let api = null;
   let ratesCard = null;
   if (priceBook) {
     const apiKey = `${collector.provider ?? ''}|${model ?? ''}|${overrides ? 'override' : ''}`;
-    // The book itself is part of the key: a different snapshot must re-price,
-    // even when the steps, the model and the overrides are unchanged. So must a
-    // different override map, for the same reason.
     if (
       !derived.api ||
       derived.apiKey !== apiKey ||
@@ -1142,8 +860,6 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
       derived.apiOverrides = overrides;
     }
     api = derived.api;
-    // The rates line is the current model's card, resolved at the prompt the
-    // last step carried so an active context tier shows what it really is.
     const lastOfModel = [...steps].reverse().find((item) => item.model === model) ?? null;
     const promptTokens = lastOfModel
       ? Math.max(0, (lastOfModel.total ?? 0) - (lastOfModel.tokens ?? 0)) +
@@ -1157,8 +873,6 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
       promptTokens,
       provider: lastOfModel?.provider ?? collector.provider ?? null,
     });
-    // No published card: the rates recovered from this provider's own recorded
-    // costs are the honest answer, and they say so.
     if (!ratesCard && modelCostRates) {
       ratesCard = {
         checkedAt: null,
@@ -1178,7 +892,6 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
       };
     }
   }
-  // The turn is a filter over the cached timeline, never a second pass.
   let apiTurn = 0;
   let billedTurn = 0;
   if (api && collector.turnStartedAt) {
@@ -1203,9 +916,6 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
       }
     : null;
   const status = treeStatus(collector, members);
-  // Every subagent still working, with its own rate: the headline adds them up,
-  // the list says what makes it. Eight is enough to draw; `running` keeps the
-  // true count for the "+N more" row.
   const active = [];
   for (const member of members) {
     if (member === collector) continue;
@@ -1222,10 +932,6 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
     });
   }
   active.sort((a, b) => a.rank - b.rank || b.item.tps - a.item.tps);
-  // The roster: every member of the tree, not only the ones still working, so
-  // the panel can list a child that has finished. Newest activity first; a
-  // member with no step at all goes last, and the id breaks a tie so the list
-  // never reshuffles between two snapshots of the same tree.
   const roster = [];
   for (const member of members) {
     if (member === collector) continue;
@@ -1233,9 +939,6 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
     for (const step of member.steps) {
       if (typeof step.at === 'number' && (lastAt === null || step.at > lastAt)) lastAt = step.at;
     }
-    // Nothing that has been quiet for an hour: a finished child keeps its place
-    // while it is recent, then leaves the tree alone. A member with no known
-    // time is kept — an unknown age is not evidence of an old one.
     const touched = Math.max(lastAt ?? 0, member.recordUpdatedAt ?? 0);
     if (touched > 0 && now - touched > ROSTER_TTL_MS) continue;
     const memberRates = ratesOf(member.steps);
@@ -1268,8 +971,6 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
   const subagents = {
     count: members.length - 1,
     running: active.length,
-    // A child seeded from a record has totals but not its step history yet;
-    // the count, last turn and chart are still partial until it loads.
     loading: members.filter((member) => member !== collector && member.historyAt === 0).length,
     partial: members.filter((member) => member !== collector && member.historyPartial).length,
     streaming: members.filter((member) => member !== collector && member.status === 'streaming').length,
@@ -1277,16 +978,8 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
     active: active.slice(0, 8).map((entry) => entry.item),
     members: roster.slice(0, ROSTER_CAP),
   };
-  // The series travels as values plus each sample's own offset from t0. The
-  // service's ticker and the frame's poll both sample, and a poll resets the
-  // ticker's 250 ms clock, so the spacing is never the nominal cadence for
-  // long. Values on a nominal grid end the curve before "now" by the whole
-  // drift, and squeeze that much extra history into the window.
   const series = collector.series.slice(-SERIES_POINTS);
   const seriesT0 = series.length ? series[0].t : now;
-  // The coarse series travels as values plus its own offsets: the ticker stops
-  // for a quiet collector, so the buckets are not a contiguous grid. Under a
-  // minute it would only repeat the live series, so it is left out.
   const longSeries = collector.seriesLong.length >= LONG_MIN_POINTS ? collector.seriesLong : null;
   const wideSeries = collector.seriesWide.length >= LONG_MIN_POINTS ? collector.seriesWide : null;
   return {
@@ -1311,22 +1004,15 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
     },
     cost: priceBook
       ? {
-          // Which number the headline is. The panel must not paint a billed
-          // total as API value, and only the service knows which it sent.
           mode: 'api',
-          // Headline: the API value. What these tokens would cost at the
-          // model's own published list rates, never what was billed.
           total: round6(api.total),
-          // No known turn boundary is "unknown", not a real zero bill.
           lastTurn: api.total === null || !collector.turnStartedAt ? null : round6(apiTurn),
           perMillion: round6(api.perMillion),
-          // Secondary: what OpenCode recorded as charged. Zero on a plan.
           billed: {
             lastTurn: round6(collector.turnStartedAt ? billedTurn : 0),
             perMillion: round6(api.billed.perMillion),
             total: round6(api.billed.total),
           },
-          // The current model's card, for the rates line.
           rates: ratesCard
             ? {
                 provider: ratesCard.provider,
@@ -1348,8 +1034,6 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
           drift: api.drift,
           coverage: Math.round(api.coverage * 1e6) / 1e6,
           lowerBound: api.lowerBound,
-          // Which models dragged the total below complete: the panel names them
-          // in the total's title, so `≥` is never unattributed.
           ...(api.unpriced.length
             ? {
                 unpriced: api.unpriced.map((entry) => ({
@@ -1359,7 +1043,6 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
                 })),
               }
             : {}),
-          // One model needs no list: `rates` above already is its card.
           ...(api.models.length > 1
             ? {
                 models: api.models.map((entry) => ({
@@ -1384,39 +1067,29 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
           tariff: tariffWire,
         }
       : {
-          // No book: the recorded cost is the total, exactly as before. The
-          // shape stays for anything that still asks for it.
           mode: 'billed',
           total: totalCost,
           lastTurn: collector.turnStartedAt ? lastTurnCost : null,
-          // Effective, not list price: every token and cache read in the cost.
           perMillion: consumed > 0 ? Math.round((totalCost / consumed) * 1e6 * 1e4) / 1e4 : null,
           billed: {
             lastTurn: collector.turnStartedAt ? lastTurnCost : null,
             perMillion: consumed > 0 ? Math.round((totalCost / consumed) * 1e6 * 1e4) / 1e4 : null,
             total: totalCost,
           },
-          // The model's own rates, recovered from its step costs; null when the
-          // steps cannot pin them down. `ratesNote` says why when they are null.
           rates: modelCostRates,
           ratesNote,
           priceNote: null,
           drift: null,
           coverage: 1,
           lowerBound: false,
-          // Both sides of a published time-of-day tariff, and which one is active
-          // now. Null for the flat-priced models, which keep `rates` alone.
           tariff: tariffWire,
         },
-    // What the running turn has used so far, counted from the same list the
-    // chart draws: the frames say "this turn" without a second read.
     turn: {
       active: Boolean(collector.turnActive),
       startedAt: collector.turnStartedAt || null,
       tokens: turnTokens,
       consumed: turnConsumed,
       steps: turnSteps,
-      // Unlike chart rows, the turn peak uses every retained member step.
       peakStep: turnPeak ? {
         at: turnPeak.at,
         tps: turnPeak.tps,
@@ -1427,9 +1100,6 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
     },
     live: {
       tps: live,
-      // What each member that is still generating streamed in the last three
-      // seconds: an idle parent's final burst must not colour its subagent's
-      // rate.
       charsPerSecond: Math.round(
         members.reduce(
           (sum, member) => sum + (member.status === 'streaming' ? charsInWindow(member, now) : 0),
@@ -1437,9 +1107,6 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
         ) / (LIVE_WINDOW_MS / 1000),
       ),
       charsPerToken: Math.round(collector.charsPerToken * 1000) / 1000,
-      // A streaming member's own wait wins, wherever in the tree it streams;
-      // between steps the cell holds the last measured first-token wait instead
-      // of blinking to a dash.
       ttftMs: streamer?.ttftMs ?? collector.ttftMs ?? collector.lastTtftMs ?? lastStepRaw?.ttftMs ?? null,
       lastStep: lastStepRaw
         ? { ...lastStepRaw, sub: lastStepOwner && lastStepOwner !== collector ? lastStepOwner.id : undefined }
@@ -1454,17 +1121,11 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
       d: series.map((point) => point.t - seriesT0),
       v: series.map((point) => point.v),
     },
-    // The same curve an octave down: one average per second, five minutes at
-    // most, with the offsets its own gaps need. Present once there is more
-    // history than the live series holds.
     ...(longSeries
       ? {
           seriesLong: {
             t0: longSeries[0].t,
             step: LONG_BUCKET_MS,
-            // Offsets, not a nominal grid: the ticker stops for a quiet
-            // collector, so two neighbouring buckets can be a minute apart and
-            // a grid would draw them at the wrong time.
             d: longSeries.map((bucket) => bucket.t - longSeries[0].t),
             v: longSeries.map((bucket) => Math.round((bucket.sum / bucket.n) * 10) / 10),
           },
@@ -1480,28 +1141,14 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
           },
         }
       : {}),
-    // Every member's counter only grows, so their sum changes as soon as a
-    // step arrives anywhere in the tree and the client knows to fetch the list.
-    // The epoch keeps this token monotonic across a collector that is evicted
-    // and recreated; a bare per-collector sum could repeat with new content and
-    // the frame would keep its old list.
     stepsSeq: members.reduce((sum, member) => sum + (member.seqEpoch ?? 0) + member.stepsSeq, 0),
-    // The cached wire rows; `steps=…` in the request drops this property from
-    // its own answer, never from the cache.
     steps: wire,
-    // The time of the leftmost bar, for the chart's own start label.
     stepsFrom: shownSteps[0]?.at ?? null,
-    // Every step the session and its subagents ran, not only the 1000 drawn.
     stepsKnown,
-    // Worked out over every step, so the drawn average stays the session's.
     rates: {
       avg: Math.round(rates.avg * 10) / 10,
       peak: Math.round(rates.peak * 10) / 10,
-      // When the best step ran. The chart pins its scale to that number, so the
-      // frame can say how old it is.
       ...(rates.peakAt ? { peakAt: rates.peakAt } : {}),
-      // The main session alone, one line at a time: see `mainWire`. Absent when
-      // no main number differs at the precision the panel prints.
       ...(mainWire ? { main: mainWire } : {}),
     },
     generatedAt: now,

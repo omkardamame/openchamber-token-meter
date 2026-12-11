@@ -1,16 +1,3 @@
-// Manual price overrides.
-//
-// An optional file in the service's data directory lets the owner correct a
-// card without waiting for a release:
-//
-//   $OPENCHAMBER_SERVICE_DATA_DIR/price-overrides.json
-//   { "anthropic/claude-opus-5-5": { "input": 3.5, "output": 18,
-//                                    "cacheRead": 0.18, "cacheWrite": 4.5 } }
-//
-// Keys are `<price-provider>/<model-id>` after provider alias resolution. All
-// four rates are required and must be finite and non-negative; a bad entry is
-// logged and skipped rather than half-applied. Read once at start: a change
-// needs a service restart, which is the same cost as a rebuild.
 import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { buildPriceBook, isValidPriceBook, PRICE_SOURCE } from '../../shared/price-book-build.js';
@@ -20,20 +7,14 @@ const MAX_BOOK_BYTES = 8 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_COOLDOWN_MS = 60_000;
 
-/** The override file for a data directory, or null when none is configured. */
 export function priceOverrideFile(dataDir = process.env.OPENCHAMBER_SERVICE_DATA_DIR ?? null) {
   return dataDir ? path.join(dataDir, 'price-overrides.json') : null;
 }
 
-/** The cached price-book file for a data directory, or null when none is configured. */
 export function priceBookFile(dataDir = process.env.OPENCHAMBER_SERVICE_DATA_DIR ?? null) {
   return dataDir ? path.join(dataDir, 'price-book.json') : null;
 }
 
-/**
- * Read and validate the override map. Never throws: a missing file is normal,
- * and a broken one must not stop the meter from showing published prices.
- */
 export function loadPriceOverrides({ file = priceOverrideFile(), log = () => {} } = {}) {
   if (!file) return {};
   let text;
@@ -77,10 +58,6 @@ export function loadPriceOverrides({ file = priceOverrideFile(), log = () => {} 
   return overrides;
 }
 
-/**
- * Load a cached price-book.json if present, valid, and at least as recent as
- * the bundled fallback. Never throws.
- */
 export function loadCachedPriceBook({ file = priceBookFile(), fallback = null, log = () => {} } = {}) {
   if (!file) return fallback;
   try {
@@ -120,10 +97,6 @@ function writeAtomicJson(file, value, log = () => {}) {
   }
 }
 
-/**
- * Background price-book refresher with single-flight coalescing, reconnect
- * cooldown, strict validation, and atomic cache persistence. Never throws.
- */
 export function createPriceRefresher({
   initialBook = null,
   file = priceBookFile(),

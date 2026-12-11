@@ -1,6 +1,3 @@
-// End-to-end check against this machine's real OpenCode server.
-// Runs the built aggregation logic plus the service HTTP surface, and compares
-// its totals with an independent sum read straight from OpenCode.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import os from 'node:os';
@@ -15,9 +12,6 @@ import { speedTier } from '../shared/speed-color.js';
 const MANAGED = path.join(os.homedir(), '.config', 'openchamber', 'managed-opencode');
 
 function discover() {
-  // OpenChamber writes the managed server's json under a per-desktop scope
-  // subfolder (`managed-opencode/<scope>/<pid>.json`), so the top level holds no
-  // json at all. Search the whole tree and take the newest one.
   const files = [];
   const walk = (dir) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -56,14 +50,10 @@ async function pickSession() {
       await realFetch(`${base}/api/session/${session.id}/message?type=assistant&limit=40`)
     ).json();
     const rows = (messages?.data ?? []).filter((message) => message.tokens);
-    // Keep the endpoint check against a quiet record: a running session's
-    // record can move between the pick and the service's own read.
     const quiet = !session.time?.busy || (session.time?.idle && session.time.idle >= session.time.busy);
     if (rows.length && quiet) candidates.push({ session, rows });
   }
   candidates.sort((a, b) => b.rows.length - a.rows.length);
-  // A parent's totals are its tree's; keep this check to one session so it can
-  // compare against that session's own messages. Trees have their own test.
   for (const candidate of candidates.slice(0, 12)) {
     const children = await (
       await realFetch(`${base}/api/session?parentID=${encodeURIComponent(candidate.session.id)}&limit=1`)
@@ -99,7 +89,6 @@ async function independentTotals(sessionId) {
   return totals;
 }
 
-// ---------------------------------------------------------------- collector
 const { session, rows } = await pickSession();
 const expected = await independentTotals(session.id);
 const recorded = session.tokens ?? {};
@@ -122,10 +111,6 @@ check(
   `${rows.length} newest steps read, ${snap.totals.steps} in the session`,
 );
 check('input total matches OpenCode', snap.totals.input === expected.input, `${snap.totals.input} vs ${expected.input}`);
-// A provider that reports no reasoning folds it into output; the meter splits it
-// back out, so output and reasoning individually can differ from OpenCode's raw
-// values. The generated total is what stays conserved, and when the provider did
-// report reasoning the split does not apply and both match exactly.
 check(
   'generated total matches OpenCode (output and reasoning conserved)',
   snap.totals.generated === expected.output + expected.reasoning,
@@ -168,7 +153,6 @@ check(
 check('per-step tps is plausible', snap.steps.every((step) => !step.tps || (step.tps > 1 && step.tps < 5000)), `${snap.steps.filter((s) => s.tps).length} timed steps`);
 check('chars per token seeded from history', collector.charsPerToken > 0.02 && collector.charsPerToken <= 6, `${collector.charsPerToken.toFixed(2)} tokens per char`);
 
-// ---------------------------------------------------------------- live math
 const live = createCollector('ses_live_test');
 const at = Date.now();
 const emit = (type, data, offset = 0) => applyEvent(live, { type, created: at + offset, data: { sessionID: 'ses_live_test', ...data } });
@@ -210,11 +194,6 @@ check(
     seriesSnap.d.every((offset, index) => offset === live.series[index].t - seriesSnap.t0),
   `t0 + ${seriesSnap.d.at(-1)} ms (step ${seriesSnap.step})`,
 );
-// The panel polls every 250 ms plus its own round trip, and each poll samples
-// the series and resets the service ticker's clock: the samples drift apart and
-// the last 240 span more than 240 × 250 ms. On a nominal grid that drift moves
-// the curve's end that far behind "now" (15 s at a 312 ms cadence) and squeezes
-// the extra history into the window.
 const drifted = createCollector('ses_drift_test');
 const driftStart = at;
 const driftGap = 312;
@@ -243,11 +222,6 @@ check('usage event overrides totals', afterUsage.totals.output === 400 && afterU
 emit('session.execution.succeeded', {}, 3000);
 check('turn end clears the live rate', snapshot(live, at + 3200).status === 'idle');
 
-// ---------------------------------------------------------------- subagents
-// A watched session's numbers are its own plus its subagents'. OpenCode keeps
-// each session's record to its own messages, so summing a tree cannot count a
-// step twice — and a child that finished before the meter opened still counts
-// from its record.
 const treeParent = createCollector('ses_tree_parent');
 const treeChild = createCollector('ses_tree_child');
 applyRecord(treeParent, {
@@ -289,7 +263,6 @@ check(
     treeSnap.subagents.active[0].status === 'streaming',
   JSON.stringify(treeSnap.subagents.active[0]),
 );
-// regression: a missed turn-end event is corrected by the session record
 const stale = createCollector('ses_stale');
 stale.status = 'streaming';
 stale.turnActive = true;
@@ -365,9 +338,6 @@ check(
     typeof afterChildStep.live.lastStep?.sub === 'string',
   JSON.stringify(afterChildStep.steps.at(-1)),
 );
-// The owner of the last step is the member that ended it, even when the step
-// never reached the chart's list: a step with no output is not charted, and a
-// re-delivered end event is a copy of one that is. Both read as "main" before.
 {
   const ownerRoot = createCollector('ses_owner_root');
   const ownerChild = createCollector('ses_owner_child');
@@ -421,8 +391,6 @@ check(
   waitingTree.status,
 );
 
-// regression: a part that streamed its deltas is not counted again when its
-// full text arrives, while a part sent only at its end still counts
 const endedRun = createCollector('ses_ended_test');
 const endedAt = Date.now();
 const emitEnded = (type, data, offset = 0) =>
@@ -441,8 +409,6 @@ emitEnded('session.text.ended', { assistantMessageID: 'msg_whole', ordinal: 1, t
 const wholeChars = endedRun.chars.reduce((sum, bucket) => sum + bucket.n, 0);
 check('a part sent whole at its end still counts', wholeChars === 320, `${wholeChars} chars`);
 
-// regression: a streaming subagent supplies the first-token wait, not the
-// parent's older step
 const ttftParent = createCollector('ses_ttft_parent');
 const ttftChild = createCollector('ses_ttft_child');
 ttftParent.lastTtftMs = 9_000;
@@ -455,7 +421,6 @@ check(
 );
 check('an idle parent keeps its own last first-token wait', snapshot(ttftParent).live.ttftMs === 9_000, `${snapshot(ttftParent).live.ttftMs}`);
 
-// ---------------------------------------------------------------- cost
 const costRun = createCollector('ses_cost_test');
 const costAt = 1_794_000_000_000;
 const emitCost = (type, data = {}, offset = 0) =>
@@ -484,8 +449,6 @@ emitCost('session.step.ended', costStep('msg_cost_3', 0.01), 4_000);
 const nextTurn = snapshot(costRun, costAt + 4_100);
 check('a new turn resets the last-turn cost', nextTurn.cost.lastTurn === 0.01, `$${nextTurn.cost.lastTurn}`);
 
-// A step that read input but generated nothing still carries cost and belongs
-// in the list the turn and the API value are computed from.
 const zeroRun = createCollector('ses_zero_output');
 const zeroAt = Date.now();
 const emitZero = (type, data, offset = 0) =>
@@ -508,9 +471,6 @@ const noTurnCollector = createCollector('ses_no_turn');
 const noTurn = snapshot(noTurnCollector, Date.now(), [noTurnCollector], null);
 check('with no known turn the last-turn cost is unknown, not zero', noTurn.cost.lastTurn === null, String(noTurn.cost.lastTurn));
 
-// ---------------------------------------------------------------- snapshot cache
-// snapshot() runs six times a second, and its merged, sorted step list, its
-// rates and its wire rows only change when a step list does.
 const cacheRun = createCollector('ses_cache_test');
 const cacheAt = Date.now();
 const emitCache = (type, data, offset = 0) =>
@@ -544,9 +504,6 @@ check(
   `${cacheThird.steps.length} steps`,
 );
 
-// ---------------------------------------------------------------- the turn cell
-// What the running turn has used, so the frames can say "this turn" without a
-// second read.
 const turnRun = createCollector('ses_turn_test');
 const turnAt = Date.now();
 const emitTurn = (type, data, offset = 0) =>
@@ -579,10 +536,6 @@ check(
   JSON.stringify(doneTurn),
 );
 
-// ---------------------------------------------------------------- model rates
-// OpenCode's step costs are linear in input, generated and cache-read tokens.
-// A fit recovers the model's own $/1M rates without a price table or a blocked
-// API read.
 const rateRun = createCollector('ses_rate_test');
 rateRun.model = 'rate-model';
 const rateAt = 1_794_000_000_000;
@@ -660,10 +613,6 @@ check(
   JSON.stringify(snapshot(noCacheRun).cost.ratesNote),
 );
 
-// ---------------------------------------------------------------- time tariffs
-// OpenCode Go prices DeepSeek in two tiers: peak is 2× off-peak, 01:00-04:00
-// and 06:00-10:00 UTC, Monday-Friday. The meter names both sides and marks the
-// one active at the snapshot's clock.
 check(
   'peak windows are UTC weekday hours and end-exclusive',
   isPeakAt(Date.UTC(2026, 10, 11, 1, 0)) &&
@@ -745,8 +694,6 @@ check(
   JSON.stringify(officialLater),
 );
 
-// The recovered rates are what the session actually paid, so they replace the
-// card's side when they match it; a peak-only session must not double twice.
 const recoveredTariff = createCollector('ses_tariff_recovered');
 recoveredTariff.model = 'deepseek-v4.1-flash';
 recoveredTariff.provider = 'opencode-go';
@@ -784,8 +731,6 @@ check(
   'no provider',
 );
 
-// A different provider with a different flat price must keep its own numbers,
-// not inherit the card because its model happens to be called DeepSeek.
 const otherProvider = createCollector('ses_tariff_other_provider');
 otherProvider.model = 'deepseek-flash';
 otherProvider.provider = 'requesty';
@@ -808,8 +753,6 @@ check(
   JSON.stringify(otherSnap.cost.rates),
 );
 
-// The recovered rates are cached with the steps but keyed by the model: the
-// model can change while the step list does not.
 const rateReused = snapshot(rateRun);
 const rateReusedAgain = snapshot(rateRun);
 check(
@@ -826,10 +769,6 @@ check(
 );
 rateRun.model = 'rate-model';
 
-// ---------------------------------------------------------------- API value
-// With a book, the Cost headline is what the tokens would cost at list rates and
-// the recorded cost sits beside it. Without one, everything above still holds:
-// the recorded cost is the total.
 const priceStep = (at, provider, model, input, generated, cacheRead, cost, cacheWrite = 0) => ({
   aborted: false,
   at,
@@ -1002,7 +941,6 @@ check(
   unknownSnap.cost.rates === null && unknownSnap.cost.models === undefined && unknownSnap.cost.coverage === 0,
 );
 
-// A price change arrives as a new book. The cached value must not outlive it.
 const REBOOKED = {
   ...FIXTURE_BOOK,
   providers: {
@@ -1030,7 +968,6 @@ check(
   `${beforeBook.cost.total} → ${afterBook.cost.total}, card ${afterBook.cost.rates.input}`,
 );
 
-// Same for a different override map: the rates line updated but the total did not.
 const OVERRIDDEN = { 'anthropic/claude-opus-5-5': { cacheRead: 0.18, cacheWrite: 4.5, input: 3.5, output: 18 } };
 const CHEAPER = { 'anthropic/claude-opus-5-5': { cacheRead: 1, cacheWrite: 1, input: 1, output: 1 } };
 const overrideFirst = snapshot(rebookRun, bookAt, [rebookRun], FIXTURE_BOOK, OVERRIDDEN);
@@ -1041,8 +978,6 @@ check(
   `${overrideFirst.cost.total} → ${overrideSecond.cost.total}`,
 );
 
-// The chart pins its scale to `rates.peak`; the frame needs that step's time to
-// say how old the number is. The explicit wire object is where fields get lost.
 const peakAgeRun = createCollector('ses_peak_age');
 peakAgeRun.steps = [
   { aborted: false, at: 1_000, cacheRead: 0, cacheWrite: 0, cost: 0, model: 'm', ms: 1_000, tokens: 10, total: 10, tps: 10 },
@@ -1057,9 +992,6 @@ check(
   JSON.stringify(peakAgeSnap.rates),
 );
 
-// A tree's average and peak include the subagents' steps. The panel draws the
-// main session's own numbers beside them, so the wire has to carry them
-// separately — and only the lines that would print a different number.
 const mainRatesRun = createCollector('ses_main_rates');
 const mainRatesChild = createCollector('ses_main_rates_child');
 mainRatesChild.parentId = mainRatesRun.id;
@@ -1188,11 +1120,8 @@ check(
   JSON.stringify(snapshot(unratedMainRun, 10_000, [unratedMainRun, unratedMainChild]).rates),
 );
 
-// The live series stops at 60 s. The coarse ring behind it keeps five minutes as
-// one average per second, so the panel can zoom out without 1200 samples on the
-// wire; the frame places values on index × step, so no offsets travel.
 const longRun = createCollector('ses_series_long');
-const longAt = Date.UTC(2026, 10, 15, 9, 0, 0); // a whole second
+const longAt = Date.UTC(2026, 10, 15, 9, 0, 0);
 applyEvent(longRun, { created: longAt, data: { sessionID: longRun.id }, type: 'session.execution.started' });
 applyEvent(longRun, {
   created: longAt,
@@ -1200,7 +1129,6 @@ applyEvent(longRun, {
   type: 'session.step.started',
 });
 const longSamples = [];
-// 400 s in 250 ms steps: four samples a second, 401 buckets, so the ring caps.
 for (let index = 0; index <= 1600; index += 1) {
   const t = longAt + index * 250;
   applyEvent(longRun, {
@@ -1210,7 +1138,6 @@ for (let index = 0; index <= 1600; index += 1) {
   });
   longSamples.push({ t, v: Math.round(tick(longRun, t) * 10) / 10 });
 }
-// The average the ring should hold, worked out from the samples it was handed.
 const longBuckets = [];
 for (const sample of longSamples) {
   const t = sample.t - (sample.t % 1000);
@@ -1224,13 +1151,9 @@ for (const sample of longSamples) {
 }
 const keptBuckets = longBuckets.slice(-300);
 const longSnap = snapshot(longRun, longAt + 400_000).seriesLong;
-// A minute of samples is the live series' own window: the coarse one stays off
-// the wire until it says more than the 240 points already there.
 const shortRun = createCollector('ses_series_short');
 for (let index = 0; index < 240; index += 1) tick(shortRun, longAt + index * 250);
 const shortSnap = snapshot(shortRun, longAt + 60_000);
-// The ticker stops for a quiet session, so the buckets are not a grid: each
-// sample travels with its own offset from t0, in order, the first one zero.
 const longLastOffset = keptBuckets.at(-1).t - keptBuckets[0].t;
 check(
   'SN-21 the coarse series keeps five minutes of one-second averages',
@@ -1248,9 +1171,6 @@ check(
   `${longSnap?.v.length} of ${longBuckets.length} buckets kept, t0 +${longSnap ? (longSnap.t0 - longAt) / 1000 : '?'} s, offsets 0…${longSnap?.d?.at(-1)} ms of ${longLastOffset}, 60 s ${shortSnap.seriesLong === undefined ? 'omitted' : 'sent'}`,
 );
 
-// The three numbers a row, a turn and the roster each need from the same merged
-// step list: what a step read fresh, what the turn consumed in full, and who is
-// in the tree at all — running or finished.
 const snRoot = createCollector('ses_sn_root');
 const snChild = createCollector('ses_sn_child');
 const snQuiet = createCollector('ses_sn_quiet');
@@ -1263,8 +1183,6 @@ applyRecord(snChild, {
   time: {},
 });
 snQuiet.title = 'SN-22 quiet';
-// `tokens` is output + reasoning and `total` the whole step, so the fresh input
-// is total - tokens and the turn's own bill adds both cache directions.
 const snStep = (id, at, input, generated, cacheRead, cacheWrite) => ({
   aborted: false,
   at,
@@ -1299,15 +1217,10 @@ check(
     snMember?.avgTps === Math.round(snChildRates.avg * 10) / 10 &&
     snMember?.peakTps === Math.round(snChildRates.peak * 10) / 10 &&
     snMember?.lastAt === 6_000 &&
-    // The roster's count uses the same max as the session header: history read
-    // stepsOnly leaves totals.steps behind while knownSteps holds the truth.
     snMember?.steps === Math.max(snChild.totals.steps, snChild.steps.length, snChild.knownSteps ?? 0) &&
     snSnap.subagents.members[1].lastAt === null,
   `${snWireStep?.in} in, turn consumed ${snSnap.turn.consumed}, roster ${JSON.stringify(snSnap.subagents.members.map((member) => [member.id, member.lastAt]))}`,
 );
-// A step whose whole bill is below what it generated cannot have read fresh
-// input: the wire clamps that difference to zero instead of sending a step the
-// frame would draw with negative input.
 const snUnderflowRun = createCollector('ses_sn_underflow');
 snUnderflowRun.steps = [{ ...snStep('msg_sn_underflow', 8_500, 700, 300, 0, 0), total: 100 }];
 snUnderflowRun.stepsSeq = snUnderflowRun.steps.length;
@@ -1318,7 +1231,6 @@ check(
   `${snUnderflowStep?.in} in from total 100 − tokens 300`,
 );
 
-// The chart's hour: ten-second buckets, capped at 360, with their own offsets.
 const wideRun = createCollector('ses_wide_series');
 applyEvent(wideRun, { created: 1_000, data: { sessionID: wideRun.id }, type: 'session.execution.started' });
 for (let second = 0; second < 3_700; second += 1) {
@@ -1340,9 +1252,6 @@ check(
   `${wideSnap.seriesWide?.v.length} buckets, last offset ${wideSnap.seriesWide?.d.at(-1)}`,
 );
 
-// The roster is an hour wide: a child that moved five minutes ago is listed, one
-// that has been quiet for two hours is not, and one with no known time stays
-// because an unknown age is not evidence of an old one.
 const ttlRoot = createCollector('ses_ttl_root');
 const ttlFresh = createCollector('ses_ttl_fresh');
 ttlFresh.parentId = ttlRoot.id;
@@ -1361,7 +1270,6 @@ check(
   ttlSnap.subagents.members.map((member) => member.id).join(','),
 );
 
-// A subagent whose history is longer than the kept list still counts in full.
 const knownRun = createCollector('ses_known_test');
 knownRun.knownSteps = 450;
 knownRun.steps = [
@@ -1369,12 +1277,10 @@ knownRun.steps = [
 ];
 check('the step count includes steps older than the kept list', snapshot(knownRun).stepsKnown === 450, `${snapshot(knownRun).stepsKnown}`);
 
-// OpenCode's own two readings differ by a rounding step; a running meter keeps the larger
 emit('session.usage.updated', { cost: 0.01, tokens: { input: 900, output: 399, reasoning: 100, cache: { read: 12_000, write: 40 } } }, 3300);
 const merged = snapshot(live, at + 3400);
 check('a lower usage reading never shrinks a counter', merged.totals.output === 400 && merged.totals.input === 900, `out ${merged.totals.output}`);
 
-// regression: a cursor must never travel with order (OpenCode answers 400)
 const paging = createCollector('ses_paging_test');
 const queries = [];
 const pageOf = (index) => ({
@@ -1402,7 +1308,6 @@ check(
 );
 check('history keeps more than one page of steps', paging.totals.steps === 3, `${paging.totals.steps} steps`);
 
-// regression: a history cut at the page cap is flagged, not called complete
 const capped = createCollector('ses_capped_history');
 let cappedPage = 0;
 await loadHistory(capped, async () => {
@@ -1426,8 +1331,6 @@ check(
   `${capped.historyPartial}/${capped.knownSteps}`,
 );
 
-// regression: a first load the 6 s deadline cut short is flagged so the service
-// can retry it, instead of leaving it short until the five-minute reconcile
 const cut = createCollector('ses_cut_history');
 const cutEndless = async () => ({
   data: [
@@ -1465,7 +1368,6 @@ check(
   `${cutDone}/${cut.historyCut}/${cut.historyPartial}`,
 );
 
-// regression: a first history read during a turn keeps the live step it lacks
 const mergeRun = createCollector('ses_merge_history');
 mergeRun.steps = [
   { id: 'msg_live_merge', at: 2, model: null, tokens: 1, total: 1, cost: 0, cacheRead: 0, cacheWrite: 0, ms: 1, tps: 1, aborted: false },
@@ -1488,7 +1390,6 @@ check(
   `${mergeRun.steps.length} steps`,
 );
 
-// regression: a provider can spend many tokens for each visible character
 const hotTokens = createCollector('ses_hot_test');
 const hotAt = Date.now();
 const emitHot = (type, data, offset = 0) =>
@@ -1506,7 +1407,6 @@ emitHot(
 );
 check('calibration allows many tokens per visible character', hotTokens.charsPerToken > 1, `${hotTokens.charsPerToken.toFixed(2)} tokens per char`);
 
-// a tool call is its own state, and its argument JSON stops counting past 200 chars
 const toolRun = createCollector('ses_tool_test');
 const toolAt = Date.now();
 const emitTool = (type, data, offset = 0) =>
@@ -1524,8 +1424,6 @@ check('tool argument JSON stops counting past 200 chars', toolChars === 200, `${
 emitTool('session.tool.success', { assistantMessageID: 'msg_tool', id: 'call_1' }, 600);
 check('a finished tool hands the status back to the running step', toolRun.status === 'streaming', toolRun.status);
 
-// Two tools can run at once: the first one back may not end the tool state, and
-// a step that ends under a running tool is still a turn in a tool.
 const parallelRun = createCollector('ses_parallel_tools');
 const parallelAt = Date.now();
 const emitParallel = (type, data, offset = 0) =>
@@ -1551,14 +1449,12 @@ emitParallel(
 );
 check('a step that ends under a running tool stays in the tool state', parallelRun.status === 'tool', parallelRun.status);
 
-// No turn and no step behind it: the tool was the whole work.
 const lonelyTool = createCollector('ses_lonely_tool');
 applyEvent(lonelyTool, { type: 'session.tool.called', created: Date.now(), data: { sessionID: 'ses_lonely_tool', id: 'call_lone' } });
 check('a tool with no turn is a tool state', lonelyTool.status === 'tool', lonelyTool.status);
 applyEvent(lonelyTool, { type: 'session.tool.success', created: Date.now(), data: { sessionID: 'ses_lonely_tool', id: 'call_lone' } });
 check('a tool with no turn behind it returns to idle', lonelyTool.status === 'idle', lonelyTool.status);
 
-// a step's rate is measured over its text parts, not over the whole step
 const spanRun = createCollector('ses_span_test');
 const spanAt = 1_794_000_000_000;
 const spanPages = [
@@ -1595,8 +1491,6 @@ check(
   `${snapshot(spanRun).live.ttftMs}`,
 );
 
-// A tool-only step is generated before the tool runs: the run must not be
-// counted as generation time.
 const toolSpanRun = createCollector('ses_tool_span');
 const toolSpanAt = 1_794_000_000_000;
 await loadHistory(toolSpanRun, async () => ({
@@ -1622,7 +1516,6 @@ check(
 );
 check('a tool-only step reports its first output wait', toolSpanStep.ttftMs === 1_000, `${toolSpanStep.ttftMs} ms`);
 
-// the live path measures the same span
 const liveSpan = createCollector('ses_live_span');
 const liveAt = Date.now();
 const emitSpan = (type, data, offset = 0) =>
@@ -1641,15 +1534,7 @@ check(
 );
 check('the live step reports its real time to first token', liveSpanStep.ttftMs === 16_983, `${liveSpanStep.ttftMs} ms`);
 
-// ------------------------------------------ calibration guards & reasoning split
-// A tool argument is schema, not thought: past TOOL_CHARS_MAX it stops saying
-// anything about generation speed, so the rolling rate window stays capped. But
-// the calibration total must NOT be capped, or a 10k-char write call (~2500
-// output tokens against 200 counted chars) poisons the ratio and the next step's
-// live rate spikes. The clamp only passes one token per char when the provider
-// explicitly reported reasoning; otherwise a high ratio means chars are missing.
 
-// regression: a large tool input must not poison the calibration ratio
 const bigTool = createCollector('ses_big_tool');
 const bigAt = Date.now();
 const emitBig = (type, data, offset = 0) =>
@@ -1665,13 +1550,11 @@ emitBig(
 const bigWindow = bigTool.chars.reduce((sum, bucket) => sum + bucket.n, 0);
 check('a large tool argument still caps the rate window at 200', bigWindow === 200, `${bigWindow} chars in the window`);
 check('a large tool argument does not poison chars per token above one', bigTool.charsPerToken <= 1, `${bigTool.charsPerToken.toFixed(2)} tokens per char`);
-// The next step's live rate must stay realistic: ~1.1k chars/s × a sane ratio.
 emitBig('session.step.started', { assistantMessageID: 'msg_big2', started: bigAt + 400 });
 for (let i = 0; i < 22; i += 1) emitBig('session.text.delta', { assistantMessageID: 'msg_big2', ordinal: 0, delta: 'x'.repeat(150) }, 500 + i * 100);
 const bigRate = tick(bigTool, bigAt + 2700);
 check('the live rate after a large tool step stays realistic', bigRate < 2000, `${bigRate.toFixed(0)} t/s`);
 
-// regression: a tool that ran without streaming input must not calibrate
 const unstreamedTool = createCollector('ses_unstreamed_tool');
 const unstreamedAt = Date.now();
 const emitUnstreamed = (type, data, offset = 0) =>
@@ -1687,7 +1570,6 @@ emitUnstreamed(
 );
 check('a tool with no streamed input does not calibrate the ratio', unstreamedTool.charsPerToken <= 1, `${unstreamedTool.charsPerToken.toFixed(2)} tokens per char`);
 
-// regression: reasoning streamed without usage.reasoning is split out of output
 const reasonLive = createCollector('ses_reason_live');
 const reasonAt = Date.now();
 const emitReason = (type, data, offset = 0) =>
@@ -1723,7 +1605,6 @@ applyRecord(reasonLive, { tokens: { input: 200, output: 700, reasoning: 0, cache
 const recordReason = snapshot(reasonLive, reasonAt + 650);
 check('a session record does not double-count the split reasoning', recordReason.totals.generated === 700, `generated ${recordReason.totals.generated}`);
 
-// regression: history splits unreported reasoning using the message parts
 const reasonHist = createCollector('ses_reason_hist');
 await loadHistory(reasonHist, async () => ({
   data: [
@@ -1749,7 +1630,6 @@ check(
 );
 check('history keeps generated tokens conserved', histReason.totals.generated === 1000, `generated ${histReason.totals.generated}`);
 
-// ---------------------------------------------------------------- easing
 const frame = 16;
 let up = 0;
 const upPath = [];
@@ -1784,7 +1664,6 @@ const halfLife = (() => {
 })();
 check('the headline covers half the gap in about 110 ms', halfLife >= 90 && halfLife <= 140, `${halfLife} ms`);
 
-// the rates drawn on the live chart, checked against the session that raised it
 const sessionSteps = [
   { tokens: 1155, ms: 10_000, tps: 115.5 },
   { tokens: 1200, ms: 8_791, tps: 136.5 },
@@ -1804,7 +1683,6 @@ check(
   `avg ${withAbort.avg.toFixed(1)}, peak ${withAbort.peak}`,
 );
 
-// a spike must stay on the chart, not be cut off at the top
 const ceiling = 100;
 const atCeiling = compress(ceiling, ceiling);
 const tenTimes = compress(ceiling * 10, ceiling);
@@ -1819,7 +1697,6 @@ check(
   'monotonic',
 );
 
-// the dot says what the session is doing, in one word per state
 check(
   'every session state maps to a dot state',
   dotState('streaming') === 'streaming' &&
@@ -1832,10 +1709,6 @@ check(
   'streaming, tool, waiting, error, idle',
 );
 
-// ---------------------------------------------------------------- speed tiers
-// The live headline takes its colour from the rate: <20, 20–50, 50–90, 90–150,
-// >150. The boundary belongs to the faster tier, except 150, which the range
-// itself keeps in blazing.
 const tierAt = [
   [0, 'slow'],
   [19, 'slow'],
@@ -1858,10 +1731,6 @@ check(
   tierAt.map(([rate, tier]) => `${rate}:${speedTier(rate)}`).join(' '),
 );
 
-// ---------------------------------------------------------------- layout guards
-// The status page reports its own height, so nothing in it may be sized by the
-// frame. A 100%-tall root made scrollHeight grow with every setHeight and the
-// section crept down the panel, 2 px per render.
 const statusHtml = readFileSync(new URL('../status/index.html', import.meta.url), 'utf8');
 const statusSource = readFileSync(new URL('../status/src/main.js', import.meta.url), 'utf8');
 check('the self-sizing section is never sized by its frame', !/height:\s*100%/.test(statusHtml));
@@ -1871,7 +1740,6 @@ check(
 );
 check('the rail panel still fills its dock', /height:\s*100%/.test(readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8')));
 
-// a form that is answered clears the waiting state
 const formRun = createCollector('ses_form_test');
 const formAt = Date.now();
 applyEvent(formRun, { type: 'form.created', created: formAt, data: { sessionID: 'ses_form_test', form: { sessionID: 'ses_form_test' } } });
@@ -1879,7 +1747,6 @@ check('a question puts the session in waiting', formRun.status === 'waiting-ques
 applyEvent(formRun, { type: 'form.replied', created: formAt + 100, data: { sessionID: 'ses_form_test', form: { sessionID: 'ses_form_test' } } });
 check('an answered question clears the waiting state', formRun.status === 'idle', formRun.status);
 
-// A form answered mid-turn leaves the turn running, as a permission reply does.
 const formTurnRun = createCollector('ses_form_turn_test');
 const formTurnAt = Date.now();
 const emitForm = (type, offset = 0) =>
@@ -1897,7 +1764,6 @@ emitForm('form.created', 300);
 emitForm('form.cancelled', 400);
 check('a question cancelled mid-turn returns to the running turn', formTurnRun.status === 'streaming', formTurnRun.status);
 
-// a late event must not break the ordered character window
 const orderRun = createCollector('ses_order_test');
 const orderAt = Date.now();
 applyEvent(orderRun, { type: 'session.execution.started', created: orderAt, data: { sessionID: 'ses_order_test' } });
@@ -1910,12 +1776,11 @@ check(
   JSON.stringify(orderRun.chars.map((bucket) => bucket.t - orderAt)),
 );
 
-// ---------------------------------------------------------------- http service
 const port = Number(process.env.COLLECTOR_TEST_PORT ?? 47821);
 const token = 'test-token';
 process.env.OPENCHAMBER_SERVICE_PORT = String(port);
 process.env.OPENCHAMBER_SERVICE_TOKEN = token;
-process.env.OPENCHAMBER_OPENCODE_URL = 'http://127.0.0.1:9'; // loopback on purpose: the guard refuses anything else
+process.env.OPENCHAMBER_OPENCODE_URL = 'http://127.0.0.1:9';
 
 const stream = { controller: null, chunks: [] };
 const service = (await import('../service/src/main.js')).createService({
@@ -1958,8 +1823,6 @@ check('service refuses a wrong bearer', wrongToken.status === 401, String(wrongT
 const served = await get(`session=${session.id}`);
 check('service answers with the same totals', served.status === 200 && served.body.totals.input === baseline.input, `${served.body.totals?.input} vs ${baseline.input}`);
 
-// The status frame draws a spark and counters: the step list and the zoomed-out
-// series are bytes it parses and discards. The panel still gets both.
 const statusShaped = await get(`session=${session.id}&surface=status&steps=-1`);
 check(
   'the status surface gets only what it draws',
@@ -1989,8 +1852,6 @@ check(
   `${panelShaped.body.steps?.length} rows of ${panelShaped.body.stepsKnown}`,
 );
 
-// The route, not the function: a service given a book must answer /state with
-// API-value fields, which only the wired path can produce.
 const bookPort = 47829;
 const bookService = (await import('../service/src/main.js')).createService({
   base: 'http://127.0.0.1:9',
@@ -2044,15 +1905,12 @@ await new Promise((resolve) => setTimeout(resolve, 400));
 const ended = await get(`session=${session.id}`);
 check('a finished step adds one chart point', ended.body.steps.length >= snap.steps.length, `${ended.body.steps.length} points`);
 check('the new step carries a measured rate', ended.body.live.lastStep?.tokens === 500, JSON.stringify(ended.body.live.lastStep));
-// The split output is raw minus the reasoning estimate, so the conserved
-// generated total is what the usage event must move.
 check(
   'totals follow the usage event',
   ended.body.totals.generated === baseline.output + baseline.reasoning + 500,
   `${ended.body.totals.generated} vs ${baseline.output + baseline.reasoning + 500}`,
 );
 
-// the step list is only sent when the client's sequence is stale
 const seqNow = (await get(`session=${session.id}`)).body.stepsSeq;
 const sibling = await get(`session=${session.id}&steps=${seqNow}`);
 check(
@@ -2065,7 +1923,6 @@ check('a stale step sequence carries the list', Array.isArray(staleSteps.body.st
 const freshSteps = await get(`session=${session.id}&steps=${staleSteps.body.stepsSeq}`);
 check('the sequence the client just read is honoured', freshSteps.body.steps === undefined, `seq ${staleSteps.body.stepsSeq}`);
 
-// a server that refuses the event filter still gets a working stream
 const streamUrls = [];
 const fallbackPort = port + 2;
 const fallback = (await import('../service/src/main.js')).createService({
@@ -2083,7 +1940,6 @@ const fallback = (await import('../service/src/main.js')).createService({
   },
 });
 fallback.start();
-// the retry delay is 2 s by design, so wait past it
 await new Promise((resolve) => setTimeout(resolve, 2600));
 check(
   'a refused event filter falls back to the unfiltered stream',
@@ -2093,7 +1949,6 @@ check(
 check('the filtered subscription names every type the service reads', streamUrls[0].includes('session.step.ended') && !streamUrls[0].includes('session.usage.recorded'), 'no unsubscribable type');
 fallback.stop();
 
-// a service pointed away from loopback refuses to send its bearer anywhere
 const offLoopbackPort = port + 1;
 const offLoopback = (await import('../service/src/main.js')).createService({
   base: 'https://example.com',
@@ -2111,10 +1966,6 @@ const guardedBody = await guarded.json();
 check('a non-loopback upstream is refused', guardedBody.ok === false && /loopback/.test(guardedBody.error), guardedBody.error);
 offLoopback.stop();
 
-// ---------------------------------------------------------------- subagents over HTTP
-// A watched parent must show what its subagents do, including children that
-// finished before the meter was opened. The tree above is served by a stub, so
-// the check does not depend on this machine's sessions.
 const treePort = port + 3;
 const treeStream = { controller: null };
 const records = {
@@ -2254,8 +2105,6 @@ await new Promise((resolve) => setTimeout(resolve, 400));
 const childUsage = await treeGet();
 check('a subagent usage event moves the parent total once', childUsage.totals.output === 53, `${childUsage.totals.output} out`);
 
-// A child created after the last lineage read places itself from its parent
-// chain on its first event.
 records.ses_st_late = {
   id: 'ses_st_late',
   parentID: 'ses_st_child',
@@ -2272,7 +2121,6 @@ pushTree({
 await new Promise((resolve) => setTimeout(resolve, 500));
 const late = await treeGet();
 check('a subagent created between scans places itself', late.subagents?.count === 3, JSON.stringify(late.subagents));
-// A watched tree whose subagent is streaming must survive collector eviction.
 pushTree({
   id: 'st_again',
   created: stAt + 3000,

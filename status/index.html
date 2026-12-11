@@ -4,9 +4,6 @@
     <meta charset="utf-8" />
     <title>Token meter</title>
     <style>
-      /* This page reports its own height, so nothing here may be sized by the
-         frame: a 100%-tall root makes scrollHeight grow with every setHeight
-         and the section creeps down the panel forever. */
       html,
       body {
         margin: 0;
@@ -25,8 +22,6 @@
       .notice:not(:empty) {
         padding: 0 0 6px 10px;
       }
-      /* The no-session line sits where a banner would, at the section's own
-         text size. */
       .notice .empty-note {
         font-size: 12px;
         color: var(--oc-muted);
@@ -35,8 +30,6 @@
         display: flex;
         flex-direction: column;
         gap: 8px;
-        /* Left room for the dot's 7px halo: the host clips this frame's box, so
-           a glow drawn past the edge is cut off square. */
         padding: 2px 2px 0 10px;
         box-sizing: border-box;
       }
@@ -45,12 +38,6 @@
         align-items: center;
         gap: 8px;
       }
-      /* The dot and its halo. The halo is a round gradient hung off the dot, not
-         a box-shadow: a shadow cast by a 7px box is a blurred rounded square,
-         and at this size the corners read square. The gradient is round at every
-         size and fades like light. It carries the state colour; the core pulses
-         inside it, and both breathe on the same clock. The halo reaches 7px, so
-         the frame keeps that much room on its left instead of cutting it off. */
       .dot {
         position: relative;
         width: 7px;
@@ -74,19 +61,15 @@
           transparent 95%
         );
         opacity: 0;
-        /* A state change drops the animation; this fades the halo out instead
-           of blinking it away. */
         transition: opacity 220ms ease, transform 220ms ease;
         pointer-events: none;
       }
-      /* Dim at rest: no glow, nothing moving. */
       .dot[data-state='idle'],
       .dot:not([data-state]) {
         background: var(--oc-muted);
         opacity: 0.45;
         animation: none;
       }
-      /* Tokens arriving: a slow breathing glow in the success colour. */
       .dot[data-state='streaming'] {
         --dot-glow: var(--oc-success);
         background: var(--oc-success);
@@ -95,7 +78,6 @@
       .dot[data-state='streaming']::before {
         animation: halo-breathe 2.4s ease-in-out infinite;
       }
-      /* A turn is running without the model: a sharper, uneven orange glow. */
       .dot[data-state='tool'],
       .dot[data-state='waiting'] {
         --dot-glow: var(--oc-warning);
@@ -188,10 +170,6 @@
         line-height: 1.1;
         transition: color 250ms ease, text-shadow 250ms ease;
       }
-      /* The rate's colour is its tier: slow matte red, steady green, fast sky
-         blue, blazing golden, ultra violet. The top two glow softly; the hexes
-         are fixed so a rate reads the same in every theme. It colours the live
-         headline and the last measured step alike. */
       .mini [data-tier='slow'] {
         color: #c96a6a;
       }

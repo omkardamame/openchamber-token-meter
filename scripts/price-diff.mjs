@@ -1,10 +1,3 @@
-// What moved between two price books, one line per model, in words a reader
-// can act on: `node scripts/sync-prices.mjs --check` prints these when the
-// committed snapshot no longer matches models.dev. Pure: no fs, no network.
-//
-//   + provider/model   in 1 · out 2 · read 0.1 · write 0   a model to price
-//   - provider/model                                       a model gone
-//   ~ provider/model   input 4 → 3.5, context >200k added  a model that moved
 const RATES = ['input', 'output', 'cacheRead', 'cacheWrite'];
 
 const sortedKeys = (...objects) => [...new Set(objects.flatMap((object) => Object.keys(object ?? {})))].sort();
@@ -21,7 +14,6 @@ function rateChanges(before, after, prefix = '') {
 
 const ratesLine = (cost) => `in ${rate(cost, 'input')} · out ${rate(cost, 'output')} · read ${rate(cost, 'cacheRead')} · write ${rate(cost, 'cacheWrite')}`;
 
-/** Every context tier that appeared, went or moved, by its threshold. */
 function tierChanges(before = [], after = []) {
   const byContext = (tiers) => new Map(tiers.map((tier) => [tier.minContext, tier.cost]));
   const was = byContext(before);

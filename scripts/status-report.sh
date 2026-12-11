@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# The facts a `status` report needs, in one screen: no work, no guesses.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

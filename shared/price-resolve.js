@@ -1,8 +1,3 @@
-// API value: what a session's tokens would cost at list rates.
-//
-// Pure: no fs, no network, no OpenCode client. The book and any overrides are
-// passed in, which is what lets every rule be tested without a browser or a
-// server. See docs/PRICING-SPEC.md sections 5 and 6.
 import { isPeakAt, timeTariff } from './pricing.js';
 
 export const FAMILIES = ['opus', 'sonnet', 'haiku', 'fable'];
@@ -13,7 +8,6 @@ function tierRate(cost, minContext) {
   return { cacheRead: cost.cacheRead ?? 0, cacheWrite: cost.cacheWrite ?? 0, input: cost.input, minContext, output: cost.output };
 }
 
-/** An override is usable only when all four rates are real and non-negative. */
 function usableOverride(entry) {
   if (!entry) return null;
   for (const key of ['input', 'output', 'cacheRead', 'cacheWrite']) {
@@ -23,7 +17,6 @@ function usableOverride(entry) {
   return entry;
 }
 
-/** The highest context tier whose threshold the prompt reaches, or null. */
 function activeTier(card, promptTokens) {
   if (!card?.tiers?.length) return null;
   let active = null;
@@ -33,7 +26,6 @@ function activeTier(card, promptTokens) {
   return active;
 }
 
-/** A model id without its first path segment, if it has one. */
 function bareId(model) {
   const cut = model.indexOf('/');
   return cut === -1 ? model : model.slice(cut + 1);
@@ -58,13 +50,6 @@ function indexCards(cards) {
   return cached;
 }
 
-/**
- * Resolve an OpenCode provider/model pair to a card.
- *
- * Order: exact → provider alias → model alias → bare id → family latest →
- * lab fallback. An override replaces the resolved card's rates. Never guesses:
- * an unknown model, an ambiguous bare id, or a missing book answers null.
- */
 export function resolvePrice(book, { provider, model, promptTokens = 0, at = Date.now(), overrides = null } = {}) {
   if (!book?.providers || !provider || !model) return null;
   const aliases = book.aliases ?? {};
@@ -72,8 +57,6 @@ export function resolvePrice(book, { provider, model, promptTokens = 0, at = Dat
   const cards = book.providers[priceProvider]?.models;
   if (cards && cards[model]) return finish(book, priceProvider, model, cards[model], 'exact', promptTokens, at, overrides);
 
-  // A case-only difference is the same model: vendors write `zai-org/GLM-5.3`
-  // while a session records `zai-org/glm-5.3`.
   if (cards) {
     const idx = indexCards(cards);
     const sameId = idx.byLower.get(model.toLowerCase());
@@ -82,14 +65,12 @@ export function resolvePrice(book, { provider, model, promptTokens = 0, at = Dat
     }
   }
 
-  // Model alias: an OpenCode-versus-vendor short name (`opus`, `haiku`).
   const aliasId = aliases.models?.[provider]?.[model];
   if (aliasId && cards?.[aliasId]) {
     return finish(book, priceProvider, aliasId, cards[aliasId], 'alias', promptTokens, at, overrides);
   }
 
   if (cards) {
-    // Bare id: `deepseek/deepseek-v4.1-flash` is a Command Code model id.
     const idx = indexCards(cards);
     const bare = bareId(model);
     const bareMatch = idx.byBare.get(bare);
@@ -97,7 +78,6 @@ export function resolvePrice(book, { provider, model, promptTokens = 0, at = Dat
     if (bareMatch) {
       return finish(book, priceProvider, bareMatch, cards[bareMatch], 'bare', promptTokens, at, overrides);
     }
-    // Family latest, only for a known Claude short name.
     if (FAMILIES.includes(model)) {
       const family = Object.keys(cards)
         .filter((id) => id.startsWith(`claude-${model}-`))
@@ -107,7 +87,6 @@ export function resolvePrice(book, { provider, model, promptTokens = 0, at = Dat
     }
   }
 
-  // Lab fallback: only Command Code, priced from the lab that makes the model.
   if (priceProvider === 'commandcode') {
     for (const [prefix, lab] of Object.entries(LAB_PREFIX)) {
       if (!model.startsWith(prefix)) continue;
@@ -115,7 +94,6 @@ export function resolvePrice(book, { provider, model, promptTokens = 0, at = Dat
       const target = labCards && (labCards[model] ? model : bareId(model));
       if (labCards?.[target]) {
         const resolved = finish(book, lab, target, labCards[target], 'lab', promptTokens, at, overrides);
-        // Say where the number really came from: the lab's list, not Command Code's.
         resolved.source = `Command Code via ${book.providers[lab].source}`;
         return resolved;
       }
@@ -137,10 +115,6 @@ function finish(book, priceProvider, model, card, match, promptTokens, at, overr
   let timeTier = null;
   let timeHours = null;
 
-  // An override is a deliberate statement about this model: it wins over the
-  // card and over a time tariff, and it is not tiered. A malformed entry is
-  // ignored here as well as at load time, so a hand-edited file cannot make the
-  // meter print NaN.
   const override = usableOverride(overrides?.[`${priceProvider}/${model}`]);
   let finalMatch = match;
   let finalSource = book.providers[priceProvider]?.source ?? null;
@@ -158,7 +132,6 @@ function finish(book, priceProvider, model, card, match, promptTokens, at, overr
       timeHours = tariff.schedule.label;
       const side = onPeak ? tariff.peak : tariff.offPeak;
       rates = { cacheRead: side.cacheRead ?? 0, cacheWrite: 0, input: side.input, output: side.output };
-      // A tariff's two sides replace a base cost; a tier cannot also apply.
       finalTier = null;
     }
   }
@@ -178,18 +151,10 @@ function finish(book, priceProvider, model, card, match, promptTokens, at, overr
   };
 }
 
-/** True when every rate in a resolved card is zero. */
 export function isFree(price) {
   return Boolean(price) && ['input', 'output', 'cacheRead', 'cacheWrite'].every((key) => price.rates[key] === 0);
 }
 
-/**
- * Cost of one step at its own card, tier and timestamp.
- *
- *   freshInput = total - tokens   (tokens = output + reasoning)
- *   generated  = tokens
- *   consumed   = freshInput + generated + cacheRead + cacheWrite
- */
 export function priceStep(book, step, { provider = null, model = null, overrides = null, recovered = null } = {}) {
   const stepProvider = step.provider ?? provider;
   const stepModel = step.model ?? model;
@@ -201,9 +166,6 @@ export function priceStep(book, step, { provider = null, model = null, overrides
   const consumed = prompt + generated;
   let price = resolvePrice(book, { at: step.at, model: stepModel, overrides, promptTokens: prompt, provider: stepProvider });
 
-  // No card: fall back to rates recovered from this provider's own recorded
-  // costs. Only for the provider the caller fitted, so two providers that share
-  // a model id cannot borrow each other's prices.
   if (!price && recovered && recovered.model === stepModel && (!recovered.provider || recovered.provider === stepProvider)) {
     price = {
       match: 'recovered',
@@ -244,19 +206,7 @@ export function priceStep(book, step, { provider = null, model = null, overrides
   };
 }
 
-/**
- * API value for a session and its subagents.
- *
- * Groups by the card that priced each step, so a model switch or a peak/off-peak
- * pair shows as two rows instead of an average. Drift is compared per group:
- * per step the recorded cost carries a timestamp the tariff window does not
- * always describe, and a per-step flag sits permanently on.
- */
 export function computeApiValue(book, steps, { turnStartedAt = null, provider = null, model = null, overrides = null, recovered = null } = {}) {
-  // The turn is a sum over the steps that ran after a boundary. Keeping one
-  // price object per step just for that sum retained ~450 B per step in the
-  // whole tree (90 MB at the 201k-step cap), so only the timeline is kept: its
-  // timestamps and cumulative sums, or the raw numbers when order is unknown.
   const timelineAt = [];
   const timelineApi = [];
   const timelineBilled = [];
@@ -291,9 +241,6 @@ export function computeApiValue(book, steps, { turnStartedAt = null, provider = 
     if (!group) {
       group = {
         apiValue: 0,
-        // Drift must compare the same steps: the API value and the recorded
-        // bill of the steps that have both, never the token value of usage the
-        // provider did not bill.
         apiValueBilled: 0,
         billed: 0,
         billedPriced: 0,
@@ -325,12 +272,10 @@ export function computeApiValue(book, steps, { turnStartedAt = null, provider = 
       group.priced += 1;
       group.pricedConsumed += row.consumed;
       group.apiValue += row.apiCost;
-      // Only steps the provider actually billed can say anything about drift.
       if (row.billed > 0) {
         group.apiValueBilled += row.apiCost;
         group.billedPriced += row.billed;
       }
-      // The active side and its rates come from the last step that had a card.
       group.match = row.price.match;
       group.price = row.price;
       group.name = row.price.name ?? row.price.model;
@@ -338,9 +283,6 @@ export function computeApiValue(book, steps, { turnStartedAt = null, provider = 
     }
   }
 
-  // Cumulative sums make the turn filter a binary search. The wire rounds to
-  // six decimals, so summing in a different order is invisible; an unsorted
-  // list (not expected from the collector) falls back to the old linear scan.
   let ordered = true;
   for (let index = 1; index < timelineAt.length; index += 1) {
     if (timelineAt[index] < timelineAt[index - 1]) {

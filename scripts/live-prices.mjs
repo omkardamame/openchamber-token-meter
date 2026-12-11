@@ -1,11 +1,3 @@
-// Live reconciliation: what the meter says about real sessions, one per provider.
-//
-// Reads this machine's OpenCode server the way the service does, asks a service
-// built with the real book for /state, and prints the API value against the
-// recorded cost. INT-01..05 and INT-11..12 of docs/PRICING-SPEC.md; a provider
-// with no session is printed as SKIP, never as a pass.
-//
-//   node scripts/live-prices.mjs
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import os from 'node:os';
@@ -29,7 +21,6 @@ function discover() {
   return { base: `http://127.0.0.1:${managed.port}`, password: match[1] };
 }
 
-/** Candidate sessions that used `provider`, newest first, as the API names them. */
 function sessionsFor(provider) {
   try {
     const answer = execFileSync(
@@ -58,9 +49,6 @@ process.env.OPENCHAMBER_SERVICE_TOKEN = TOKEN;
 process.env.OPENCHAMBER_OPENCODE_URL = base;
 
 const { createService } = await import('../service/src/main.js');
-// The host hands the service a bearer for its own loopback proxy; on this
-// machine the proxy is OpenCode itself, which wants Basic. Same rewrite the
-// collector test uses.
 const basic = `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`;
 const realFetch = (url, init = {}) => fetch(url, { ...init, headers: { ...(init.headers ?? {}), authorization: basic } });
 const service = createService({
@@ -70,7 +58,6 @@ const service = createService({
   port: PORT,
   token: TOKEN,
 });
-// `priceBook` is left to its default, which is the committed book.
 service.start();
 await new Promise((resolve) => setTimeout(resolve, 300));
 
@@ -90,8 +77,6 @@ for (const [id, provider] of wanted) {
     rows.push({ id, provider, state: 'SKIP', detail: 'no session on this machine' });
     continue;
   }
-  // A session recorded under a worktree is not addressable here (`vsh_…`), so
-  // walk the newest few until one the server will answer for.
   let body = null;
   let session = null;
   for (const candidate of candidates) {
@@ -152,10 +137,6 @@ for (const row of rows) {
   );
 }
 
-// INT-01: the drift flag must agree with the numbers. The machine-wide group
-// for this card was −0.56% / −0.85% across 1,805 messages (spec section 9.2);
-// one live session moves while it streams, so this prints it and fails only
-// when a >1% disagreement goes unflagged.
 const goRow = rows.find((row) => row.id === 'INT-01');
 if (goRow && goRow.state !== 'SKIP' && goRow.drift && goRow.drift !== '—') {
   const outside = Math.abs(Number(goRow.drift.replace('%', ''))) > 1;

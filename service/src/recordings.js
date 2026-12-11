@@ -1,15 +1,3 @@
-// Saved per-session live graph recordings.
-//
-// The service samples the live graph every tick; this store keeps the newest
-// hour of those samples for the sessions that matter, so a restart or a session
-// switch can draw the same curves again. A record holds measurements only: no
-// messages, titles, credentials or usage counters ever enter one.
-//
-// A null dataDir keeps everything in memory (the normal mode in tests). With a
-// dataDir, creation loads graphs.json synchronously and flush() writes it
-// atomically. The file is checked against a byte cap before it is read; a
-// broken or oversized file is reported and skipped instead of taking the
-// service down.
 import { readFileSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { chmod, mkdir, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -49,15 +37,6 @@ function copyRecord(record) {
   };
 }
 
-/**
- * Keep the valid, ordered, deduplicated tail of one series.
- *
- * `windowEnd` is the record's endedAt (or now while it is active): points in the
- * last hour are kept, so a saved recording never grows past its own window.
- * A null windowEnd keeps every point (load time). Points outside the window
- * are routine and silent; malformed points are counted so the caller can
- * report them without logging every sample.
- */
 function normalizeSeries(input, kind, cap, windowEnd) {
   if (!Array.isArray(input)) return { points: [], invalid: 0 };
   const byTime = new Map();
@@ -79,8 +58,6 @@ function normalizeSeries(input, kind, cap, windowEnd) {
         invalid += 1;
         continue;
       }
-      // A duplicate timestamp keeps the later sample: sorting alone would make
-      // two points with one x break the curve's tangents.
       byTime.set(t, { t, v });
     } else {
       const sum = point.sum;
@@ -102,10 +79,6 @@ function normalizeSeries(input, kind, cap, windowEnd) {
   return { points: points.slice(Math.max(0, points.length - cap)), invalid };
 }
 
-/**
- * Create the recording store. Loading is synchronous so the first request for
- * a recording sees the file's contents; only flush() touches the disk again.
- */
 export function createRecordingStore({ dataDir = null, log = () => {}, maxSessions = MAX_SESSIONS } = {}) {
   const dir = typeof dataDir === 'string' && dataDir.length > 0 ? dataDir : null;
   const report = typeof log === 'function' ? log : () => {};
@@ -144,7 +117,6 @@ export function createRecordingStore({ dataDir = null, log = () => {}, maxSessio
     }
   }
 
-  /** Validate one persisted record. Bad points are filtered; a bad record is skipped. */
   function readRecord(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { reason: 'not an object' };
     if (typeof raw.id !== 'string' || !SESSION_ID.test(raw.id)) return { reason: 'invalid session id' };
@@ -181,19 +153,15 @@ export function createRecordingStore({ dataDir = null, log = () => {}, maxSessio
 
   function load() {
     if (!dir) return;
-    // A kill between writeFile(tmp) and rename leaves a full copy behind; no
-    // later run would ever remove it otherwise.
     try {
       for (const name of readdirSync(dir)) {
         if (!name.startsWith(`${FILE_NAME}.tmp-`)) continue;
         try {
           unlinkSync(path.join(dir, name));
         } catch {
-          /* best effort: a stale temp file is not worth failing the load */
         }
       }
     } catch {
-      /* the directory may not exist yet */
     }
     let info;
     try {
@@ -220,8 +188,6 @@ export function createRecordingStore({ dataDir = null, log = () => {}, maxSessio
       loadFailure(`recording store: could not read ${file}: ${error?.message ?? error}`);
       return;
     }
-    // The stat and the read can disagree when the file is rewritten between
-    // them; the read must still not grow past the cap that was just checked.
     if (Buffer.byteLength(text, 'utf8') > MAX_FILE_BYTES) {
       loadFailure(`recording store: ${file} grew past the ${MAX_FILE_BYTES}-byte cap; not loaded`);
       return;
@@ -230,7 +196,6 @@ export function createRecordingStore({ dataDir = null, log = () => {}, maxSessio
     try {
       parsed = JSON.parse(text);
     } catch {
-      // The parser's message can quote the file, so it is deliberately dropped.
       loadFailure(`recording store: ${file} is not valid JSON; starting empty`);
       return;
     }
@@ -309,7 +274,6 @@ export function createRecordingStore({ dataDir = null, log = () => {}, maxSessio
     }
 
     if (series.points.length + seriesLong.points.length + seriesWide.points.length === 0) {
-      // An empty capture is the quiet start of a session, not a recording.
       return existing ? copyRecord(existing) : null;
     }
 
@@ -339,12 +303,6 @@ export function createRecordingStore({ dataDir = null, log = () => {}, maxSessio
     return [...records.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
 
-  /**
-   * The file's text, trimmed to the byte cap. The per-record caps keep a normal
-   * 200-session file well under 16 MiB; if a pathological value ever pushes it
-   * over, the least-recent recordings are dropped from memory as well, so what
-   * is written never exceeds what a later load is willing to read.
-   */
   function encode() {
     const list = recordsById();
     const full = JSON.stringify({ version: VERSION, recordings: list });
@@ -387,20 +345,14 @@ export function createRecordingStore({ dataDir = null, log = () => {}, maxSessio
     } catch (error) {
       return writeFailure(error, false);
     }
-    // Cleared before the write: a capture that lands while the disk is busy
-    // marks the store dirty again, so that newer state gets its own flush. A
-    // failed write restores the flag below.
     dirty = false;
     const tmp = path.join(dir, `${FILE_NAME}.tmp-${process.pid}-${++tmpCounter}-${Math.random().toString(36).slice(2)}`);
     try {
       await mkdir(dir, { recursive: true, mode: 0o700 });
       await writeFile(tmp, text, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-      // writeFile's mode is filtered through the process umask; a private
-      // file must stay 0600 whatever that umask happens to be.
       await chmod(tmp, 0o600);
       await rename(tmp, file);
       writeError = null;
-      // The corrupt file this store started from has now been replaced.
       loadError = null;
       return true;
     } catch (error) {
@@ -418,9 +370,6 @@ export function createRecordingStore({ dataDir = null, log = () => {}, maxSessio
 
   function flush() {
     if (!dir) return Promise.resolve(true);
-    // Flushes run one at a time: a slow older write can never land after a
-    // newer one. The queue itself never rejects; each caller gets its own
-    // true/false result.
     const run = flushQueue.then(() => flushOnce());
     flushQueue = run.then(
       () => undefined,

@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# Rebuild both frames and the service, then make OpenChamber load the new copy.
-#
-# A folder install serves the files from this checkout, but the guest keeps the
-# frames it already loaded, so a pause/enable is what actually reloads them. A
-# git install runs from OpenChamber's own copy: a rebuild here changes nothing
-# until the version is bumped, pushed, and the update is applied in Settings.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

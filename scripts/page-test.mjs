@@ -1,12 +1,3 @@
-// Page tests: run the built panel and status pages in a real browser against a
-// fake host frame, and assert what they draw.
-//
-// The extension only exists inside OpenChamber, so unit tests can reach the
-// service and the shared maths but never the rendering. This harness serves the
-// package over http, embeds each page in a same-origin iframe, answers the
-// `openchamber.sdk` handshake by hand, and reads the page's own DOM back.
-//
-//   node scripts/page-test.mjs        (needs agent-browser, else it says so)
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { execFile, spawnSync } from 'node:child_process';
@@ -19,7 +10,6 @@ import { duration } from '../shared/summary.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** The panel's own end-of-graph label, so a saved title can be pinned exactly. */
 const dateClockOf = (ms) => {
   const date = new Date(ms);
   const clock = [date.getHours(), date.getMinutes(), date.getSeconds()]
@@ -28,7 +18,6 @@ const dateClockOf = (ms) => {
   return `${date.getDate()} ${MONTHS[date.getMonth()]} ${clock}`;
 };
 
-// One canned answer, shaped exactly like the service's.
 const state = (over = {}) =>
   ({
     ok: true,
@@ -803,16 +792,11 @@ const server = createServer((req, res) => {
   }
 });
 
-// A second suite (or a parallel verify) must not fight for the same port.
 const port = Number(process.env.PAGE_TEST_PORT ?? 41_873);
-// Nor for the shared default agent-browser session: another agent's `open`
-// would navigate this suite's tab, and this suite's `close` would shut theirs.
 process.env.AGENT_BROWSER_SESSION ||= `token-meter-page-${process.pid}`;
 await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
 
 if (spawnSync('agent-browser', ['--version'], { stdio: 'ignore' }).status !== 0) {
-  // A gate that reports a green without running is the one thing the rules
-  // forbid: say it could not run, and fail.
   console.error('PAGE TESTS DID NOT RUN — agent-browser is not installed here');
   process.exit(1);
 }
@@ -823,16 +807,12 @@ const check = (name, ok, extra = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? `  ${extra}` : ''}`);
 };
 
-// Async on purpose: execFileSync would block the event loop and the test server
-// could never answer the page it just opened.
 const run_ = promisify(execFile);
 const browser = async (args) => (await run_('agent-browser', args, { timeout: 30_000 })).stdout.trim();
 
 const run = async (page) => {
   await browser(['open', `http://127.0.0.1:${port}/${page}`]);
   await browser(['set', 'viewport', '460', '960']);
-  // The harness defines __read after the host handshake. A fixed wait failed
-  // when another suite shared the machine; wait for the function instead.
   let ready = false;
   for (let attempt = 0; attempt < 40 && !ready; attempt += 1) {
     try {
@@ -917,7 +897,6 @@ const run = async (page) => {
   };
 };
 
-/** The headline is eased; a busy browser can paint fewer frames than 1.6 s allows. */
 const settle = async (handle, field, want) => {
   let value = await handle.read();
   const reached = (data) => typeof field === 'function' ? field(data) : data[field] === want;
@@ -929,8 +908,6 @@ const settle = async (handle, field, want) => {
 };
 
 const measureCurveRise = async (surface) => {
-  // Keep the scale stable with a high-rate history, then change the newest
-  // sample only: a poll-step jump cannot hide behind a scrolling X coordinate.
   const values = Array.from({ length: 240 }, (_, i) => i < 230 ? 400 : 20);
   const before = state({
     status: 'streaming',
@@ -965,8 +942,6 @@ try {
   curveMotion([], 200);
   check('an empty curve resets motion so the next session inherits no heights', curveMotion([{ t: 1, v: 0.1 }], 201)[0].v === 0.1);
   check('reduced motion reads the target height immediately', curveMotion([{ t: 1, v: 0.8 }], 202, true)[0].v === 0.8);
-  // The idle paint clock both surfaces share: five draws a second at rest,
-  // every callback while something animates.
   check('the paint clock lets the first idle frame through', drawDue(false, -Infinity, 5_000, 200));
   check('the paint clock holds an idle frame inside 200 ms', !drawDue(false, 5_000, 5_199, 200));
   check('the paint clock releases the idle frame at 200 ms', drawDue(false, 5_000, 5_200, 200));
@@ -987,8 +962,6 @@ try {
   };
   check('spark scale decay is time-based rather than faster at high refresh', Math.abs(scaleAfter(60) - scaleAfter(120)) < 1e-9 && Math.abs(scaleAfter(60) - (100 + 900 * 0.94 ** 10)) < 1e-9);
 
-  // Graph change: independent expected positions, including boundary, floor,
-  // non-finite inputs and tick spacing at short/tall chart sizes.
   check('scale: zero and the linear threshold are exact', symlogShare(0, 3000) === 0 && symlogShare(50, 3000) === 0.175 && symlogShare(100, 3000) === 0.35);
   check('scale: 250 stays legible beneath a 3k spike', Math.abs(symlogShare(250, 3000) - (0.35 + 0.65 * Math.log10(2.5) / Math.log10(30))) < 1e-12 && symlogShare(250, 3000) > 0.5);
   check(
@@ -1006,7 +979,6 @@ try {
   check('scale: ticks extend dynamically beyond 3k with k labels', rateTicks(30000, 800).some((t) => t.value >= 10000 && t.label.endsWith('k')));
   const peakTicks = rateTicks(142, 200);
   check('scale: the last tick labels the ceiling, not a lower round number', peakTicks.at(-1).share === 1 && peakTicks.at(-1).label === '142', JSON.stringify(peakTicks.map((t) => t.label)));
-  // --- the shared curve and the turn timer ---------------------------------
   const spike = [
     { x: 0, y: 40 },
     { x: 10, y: 40 },
@@ -1052,7 +1024,6 @@ try {
     [duration(42_000), duration(83_000), duration(3_723_000), `"${duration(900)}"`].join(' | '),
   );
 
-  // --- the panel -----------------------------------------------------------
   const panel = await run('panel');
   const idle = await panel.read();
   check('panel keeps the live caption uncluttered', idle.liveCaption === 'live', JSON.stringify(idle.liveCaption));
@@ -1073,14 +1044,10 @@ try {
     idle.liveClip?.attr === 'url(#tm-live-clip)' && idle.liveClip.width === idle.liveWidth,
     JSON.stringify(idle.liveClip),
   );
-  // `.block` sets display: flex, which outranks the browser's own [hidden]
-  // rule: a single-model session drew an empty "Models" heading.
   check('panel draws no Models block for one model', idle.modelsDisplay === 'none', `${idle.modelsDisplay} "${idle.modelsText}"`);
   check('panel draws the consumed total', idle.values.some((v) => v.startsWith('49.2M')), idle.values.join(' | '));
   check('panel draws the measured ttft', idle.values.some((v) => v.includes('6.5 s')), idle.values.join(' | '));
   check('panel labels the total average and peak', idle.labels.includes('total avg 79 t/s') && idle.labels.some((l) => l.startsWith('total peak 334')), idle.labels.join(' | '));
-  // A subagent's steps can move the tree's average and peak. The main pair is
-  // the session's own; it is drawn only when the service says the two differ.
   check(
     'panel hides the main-session references when there are no subagent steps',
     idle.mainAvgY === null && idle.mainPeakY === null && !idle.labels.some((label) => label.startsWith('main ')),
@@ -1154,8 +1121,6 @@ try {
   check('narrow rail keeps all four labels clear of the grid without losing their names',
     narrow.right <= 170 && narrow.fits && narrow.labels.length === 4 &&
       narrow.labels.includes('main peak 120 t/s') && narrow.labels.includes('total peak 334 t/s'), JSON.stringify(narrow));
-  // Turn mode scales to this turn's best step. A session main peak above that
-  // plot must not be drawn at a height the plot does not have.
   const turnAt = Date.now();
   await panel.set({
     ...mainRatesState,
@@ -1186,8 +1151,6 @@ try {
     turnMain.labels.join(' | '));
   await panel.click('.foot-ceiling');
   await panel.wait(150);
-  // The service sends one main line at a time when only one number moved; the
-  // panel must not invent the other from a missing field.
   await panel.set(state({ rates: { avg: 79, peak: 334, main: { avg: 62 } } }));
   const avgOnly = await panel.read();
   check(
@@ -1202,9 +1165,6 @@ try {
     peakOnly.mainAvgY === null && peakOnly.mainPeakY !== null && peakOnly.refLabelYs.length === 3,
     `${peakOnly.mainAvgY}/${peakOnly.mainPeakY} · ${peakOnly.labels.join(' | ')}`,
   );
-  // Four labels on a 200px plot: the two peaks and the main average can sit
-  // close together, and the frame has to move one down rather than print them
-  // on top of each other. All four numbers differ, as the wire guarantees.
   await panel.set({
     ...mainRatesState,
     generatedAt: Date.now(),
@@ -1227,8 +1187,6 @@ try {
       !noMainPair.labels.some((label) => label.startsWith('main ')),
     `${noMainPair.mainAvgY}, ${noMainPair.mainPeakY} · ${noMainPair.labels.join(' | ')}`,
   );
-  // A flat graph only redraws when its picture changes; the main numbers are
-  // part of that picture, not just the tree's.
   const flatMainAt = Date.now();
   const flatMain = state({
     generatedAt: flatMainAt,
@@ -1253,8 +1211,6 @@ try {
     flatMoved.labels.some((label) => label === 'main avg 63 t/s'),
     flatMoved.labels.join(' | '),
   );
-  // The age labels tick once a second; a streaming frame must not re-shape
-  // every reference label 60 times a second.
   await panel.set(state({ status: 'streaming', generatedAt: Date.now(), series: { t0: Date.now() - 2_000, step: 250, v: [40, 60] } }));
   await panel.wait(300);
   const labelWrites = await panel.labelWrites(1_000);
@@ -1293,7 +1249,6 @@ try {
     idle.lastRateTier === 'steady' && idle.lastRateColor === 'rgb(118, 172, 79)' && idle.lastRateShadow === 'none',
     `${idle.lastRateTier} ${idle.lastRateColor} ${idle.lastRateShadow}`,
   );
-  // The last line follows the finished step's own rate, not the live headline.
   const hotBase = state();
   await panel.set({ ...hotBase, live: { ...hotBase.live, lastStep: { ...hotBase.live.lastStep, tps: 120 } } });
   const hotLast = await settle(panel, 'lastRateColor', 'rgb(212, 175, 55)');
@@ -1314,8 +1269,6 @@ try {
     `${onePoint.liveDots} dots, line ${onePoint.livePolyline}`,
   );
   check('a single live sample is held at the now edge', onePoint.chartGeometry[0].dotX === onePoint.liveWidth, `${onePoint.chartGeometry[0].dotX} of ${onePoint.liveWidth}`);
-  // A held tail is not a rescaled timeline: older samples keep their real X
-  // positions, and only a horizontal extension reaches the current edge.
   const heldNow = Date.now();
   await panel.set(state({ generatedAt: heldNow, series: { t0: heldNow - 15_000, step: 1000, v: [60, 120, 180] } }));
   const held = await panel.read();
@@ -1324,14 +1277,10 @@ try {
   const oldEndX = coordinates.at(-2);
   check(
     'the curve always reaches the now edge',
-    // The held tail runs past the edge by the maximum slide, so the idle
-    // transform still covers it; the group's clip path trims the extra pixels.
     held.liveRight >= held.liveWidth,
     `${oldEndX} last sample, ${held.liveRight} curve end of ${held.liveWidth}`,
   );
 
-  // A finished step can raise the session peak and so the ceiling. The remap
-  // must be one frame, not a visible slide of the whole curve.
   const jumpNow = Date.now();
   const preJump = state({ status: 'streaming', generatedAt: jumpNow, rates: { avg: 80, peak: 150, peakAt: jumpNow - 5000 }, series: { t0: jumpNow - 4000, step: 250, v: [60, 90, 120, 140] } });
   await panel.set(preJump);
@@ -1344,8 +1293,6 @@ try {
   );
   await panel.set(state());
 
-  // A finished graph holds its zero to the edge: a flat line at `now`, never a
-  // gap before it.
   const idleAt = Date.now() - 10_000;
   await panel.set(state({ generatedAt: Date.now(), series: { t0: idleAt, step: 1000, v: [40, 0] } }));
   const idleCurve = await panel.read();
@@ -1355,8 +1302,6 @@ try {
     idleBox.dotX === idleCurve.liveWidth && idleCurve.liveRight >= idleCurve.liveWidth && idleBox.dotY >= idleBox.height - 9,
     `dot ${idleBox.dotX} of ${idleCurve.liveWidth}, y ${idleBox.dotY} of ${idleBox.height}`,
   );
-  // A flat zero line cannot change between seconds, so the live loop must not
-  // rewrite its path on every animation frame (61 writes/s before).
   await panel.set(state({ generatedAt: Date.now(), series: { t0: Date.now() - 4_000, step: 250, v: [0, 0, 0, 0, 0, 0] } }));
   await panel.wait(300);
   const idleWrites = await panel.liveWrites(1_000);
@@ -1365,8 +1310,6 @@ try {
     idleWrites.writes >= 0 && idleWrites.writes <= 2,
     `${idleWrites.writes} path writes in 1 s`,
   );
-  // The skip is for a picture that cannot change. A new peak changes the label
-  // and the ceiling, so it must draw at once even over a flat window.
   const flatPeak = state({
     generatedAt: Date.now(),
     rates: { avg: 0, peak: 900, peakAt: Date.now() - 300_000 },
@@ -1384,7 +1327,6 @@ try {
   );
   await panel.set(state());
 
-  // A resting session samples zeros; the axis floor is not a measured scale.
   await panel.set({ ...oneBase, series: { t0: Date.now() - 2000, step: 250, v: [0, 0, 0, 0] } });
   const flat = await panel.read();
   check('panel leaves the scale unlabelled while nothing was measured', flat.gridLabels.length === 0, flat.gridLabels.join(' | '));
@@ -1497,9 +1439,6 @@ try {
     String(noCache.costRatesTitle),
   );
 
-  // ------------------------------------------------------------ API value
-  // The same block when the service sends a booked price: API value as the
-  // headline, billed beside it, four published rates and their source.
   const CLAUDE_CARD = {
     cacheRead: 0.2,
     cacheWrite: 5,
@@ -1644,9 +1583,6 @@ try {
     /^~\$/.test(partialUi.costRate ?? '') && /published rate/.test(partialUi.costRateTitle ?? ''),
     `${partialUi.costRate} · ${String(partialUi.costRateTitle).slice(0, 60)}`,
   );
-  // The record can hold more steps than the meter keeps (1,000 per member);
-  // the Effective tooltip says how many were priced. The note was written and
-  // then overwritten by the tooltip's own assignment, so it never showed.
   await panel.set({ ...priced(), stepsKnown: 1_500, stepsSeq: 77 });
   const keptUi = await panel.read();
   check(
@@ -1745,8 +1681,6 @@ try {
     `${waitingCard.costTotal} ${waitingCard.costSource} ${waitingCard.costRows.length} rows`,
   );
 
-  // A record-seeded answer has usage before any step list arrives; saying
-  // "waiting for the first step" over real tokens is wrong.
   await panel.set({ ...priced({ total: 3 }), stepsKnown: 0 });
   const seededUi = await panel.read();
   check(
@@ -1864,8 +1798,6 @@ try {
     `${ultraRate.tpsTier} ${ultraRate.tpsColor} ${ultraRate.tpsShadow}`,
   );
 
-  // "thinking": a stream is open but no characters arrived, so the number is
-  // muted and carries no tier however high it was a moment ago.
   await panel.set(state({ status: 'streaming', live: { ...state().live, tps: 120, charsPerSecond: 0 } }));
   const quietRate = await settle(panel, 'tps', '120');
   check('panel drops the tier when nothing is streaming', quietRate.tpsTier === null, `${quietRate.tpsTier} ${quietRate.tpsColor}`);
@@ -1888,7 +1820,6 @@ try {
     /last 3 s · ~313 chars\/s/.test(streamingNote.text),
     streamingNote.text.slice(0, 100),
   );
-  // The turn timer rides the status label, against the service's own clock.
   const turnBase = state();
   await panel.set({ ...turnBase, status: 'streaming', turn: { active: true, startedAt: Date.now() - 65_000, tokens: 2000, steps: 2 } });
   const turnRunning = await panel.read();
@@ -1900,8 +1831,6 @@ try {
   const settledIdle = await settle(panel, 'tps', '0');
   check('panel lets a resting rate keep the neutral colour', settledIdle.tpsTier === null, `${settledIdle.tpsTier} ${settledIdle.tpsColor}`);
 
-  // The host sends a second ready when the open session changes; nothing from
-  // the old session may survive it.
   const fastSession = state({ status: 'streaming', live: { ...state().live, tps: 209, lastStep: { ...state().live.lastStep, tps: 120 } } });
   await panel.set(fastSession);
   const beforeSwitch = await settle(panel, 'tps', '209');
@@ -1917,9 +1846,6 @@ try {
     `${switched.tps} ${switched.tpsTier} ${switched.lastRateTier} ${JSON.stringify(switched.lastRateText)}`,
   );
 
-  // A slow service must not leave the old session's numbers under the new
-  // session's name, and an answer it sends for the session that just left must
-  // not paint it back. The trail records every value the totals cell took.
   const slowOld = state({ status: 'idle', live: { ...state().live, tps: 0 }, totals: { ...state().totals, input: 999_000, consumed: 999_000 } });
   await panel.set(slowOld);
   check('panel draws the session before a slow switch', /999k/.test((await panel.read()).text), '999k');
@@ -1941,9 +1867,6 @@ try {
   const finalRead = await panel.read();
   check('panel draws the session it switched to', /7\.0k/.test(finalRead.text), finalRead.text.slice(0, 60));
 
-  // The header and the Models block belong to the session too: a generating,
-  // two-model session must not leave its dot, its turn timer or its model list
-  // under the next session's name while that one's first answer is on its way.
   const twoModels = state({
     status: 'streaming',
     turn: { active: true, consumed: 10, startedAt: Date.now() - 125_000, steps: 1, tokens: 5 },
@@ -1975,19 +1898,15 @@ try {
   await panel.delay(0);
   await new Promise((resolve) => setTimeout(resolve, 1800));
 
-  // an answer that leaves the step list off must keep the bars already drawn
   const cached = state({ status: 'streaming' });
   delete cached.steps;
   await panel.set(cached);
   const reused = await panel.read();
   check('panel keeps its bars when the list is omitted', reused.bars > 0, `${reused.bars} bars`);
 
-  // --- per-step hover -------------------------------------------------------
   await panel.set(state({ status: 'idle' }));
   const stepBase = await panel.read();
   check('panel draws one bar per rated step', stepBase.bars === 2, `${stepBase.bars} bars`);
-  // A poll with the same list must not rebuild the bars: a marked one survives
-  // three polls, and with them any hover the pointer had found.
   await panel.markStep();
   await new Promise((resolve) => setTimeout(resolve, 700));
   const stepStill = await panel.read();
@@ -2037,7 +1956,6 @@ try {
   );
   await panel.leave('[data-chart="steps"]');
 
-  // --- live hover -----------------------------------------------------------
   const wideSeries = { t0: Date.now() - 59_000, step: 250, v: Array(236).fill(40) };
   await panel.set(state({ series: wideSeries }));
   const wide = await panel.read();
@@ -2057,8 +1975,6 @@ try {
     `${leftLive.peakText} / cross ${leftLive.liveCross}`,
   );
 
-  // A finished recording keeps the live clock: history leaves the window as
-  // time passes instead of freezing at an "ended" edge with a flat tail.
   const finishedAt = Date.now() - 3 * 3_600_000;
   await panel.set(
     state({
@@ -2086,9 +2002,6 @@ try {
   );
   await panel.set(state());
 
-  // A poll is 250 ms plus its own round trip, and every poll samples the series:
-  // the last 240 samples span ~75 s at a 312 ms cadence. They belong at their own
-  // times, so the curve still ends at "now" instead of 15 s short of it.
   const driftNow = Date.now();
   await panel.set(
     state({
@@ -2114,7 +2027,6 @@ try {
   check('panel glows orange for a tool', tool.dotState === 'tool', String(tool.dotState));
   check('panel drops the rate tier when only a tool runs', tool.tpsTier === null, `${tool.tpsTier} ${tool.tpsColor}`);
 
-  // a parent whose subagent is generating: the headline is the tree's
   const subState = (over = {}) => {
     const base = state();
     return {
@@ -2167,7 +2079,6 @@ try {
   check('panel explains a refused answer', /cannot read this session/.test(broken.text), broken.text.slice(0, 70));
   check('panel runs without an exception', (await panel.errors()).length === 0, (await panel.errors()).join(' | '));
 
-  // A count just under a million rounds to 1.0M, never "1000k".
   await panel.set(state({ totals: { ...state().totals, input: 999_700, prompt: 999_700 } }));
   const roundedCount = await panel.read();
   check('panel rounds a count just under a million to 1.0M', /^1\.0M/.test(roundedCount.values[0]), roundedCount.values[0]);
@@ -2188,8 +2099,6 @@ try {
     `curve ${lowRate.liveTopY}, peak line ${lowRate.peakLineY}, axis ${lowRate.gridLabels[0]}`,
   );
 
-  // The red line is the plot's ceiling: it sits on the top edge and stays there
-  // between reads, instead of drifting down while an old scale eased away.
   const steady = await panel.read();
   check(
     'panel pins a peak above the floor to the top of the plot',
@@ -2266,10 +2175,6 @@ try {
   check('UI-31 a 120 Hz display is not capped by a 16 ms redraw gate', highRefreshDraws === 40, `${highRefreshDraws} draws / 40 frames`);
   const panelRise = await measureCurveRise(panel);
   check('rail curve rises through intermediate heights alongside the eased number', panelRise.frames >= 6 && panelRise.heights >= 6, JSON.stringify(panelRise));
-  // An idle session still slides its history left, but the loop redraws it at
-  // 5 fps instead of at the display rate: rebuilding the same curve on every
-  // frame cost ~25% of a core and half the window server (issue #1). An answer
-  // from the service still draws on arrival, so the newest point is never late.
   await panel.set(state({ status: 'idle' }));
   await panel.wait(300);
   const idleDraws = await panel.drawRate(1_000);
@@ -2284,8 +2189,6 @@ try {
     idleCadence.frames >= 10 && idleCadence.changed >= 2 && idleCadence.changed <= idleCadence.frames * 0.4,
     JSON.stringify(idleCadence),
   );
-  // The path is rebuilt five times a second; the slide moves the same drawing
-  // on every frame, so the history still scrolls smoothly at idle.
   const idleSlide = await panel.slideRate(500);
   check(
     'UI-31 an idle curve slides on every frame without a path rebuild',
@@ -2299,8 +2202,6 @@ try {
     JSON.stringify(edgeCover),
   );
   await panel.screenshot(path.join(process.env.TMPDIR ?? '/tmp', 'token-meter-panel-idle.png'));
-  // A zoom and a pointer readout are real motion: they keep every display
-  // frame, or the ease turns back into 200 ms steps.
   await panel.wheel('[data-chart="live"]', 120);
   const zoomDraws = await panel.fastFrames();
   check('UI-31 a zoom ease still draws on every display frame', zoomDraws >= 20, `${zoomDraws} draws / 40 frames`);
@@ -2320,7 +2221,6 @@ try {
     String(historyUi.totalsSource),
   );
 
-  // The long series the zoom needs: one value per second for five minutes.
   const longSeries = {
     t0: Date.now() - 300_000,
     step: 1_000,
@@ -2353,9 +2253,6 @@ try {
       Number.parseInt(eased.axisFrom, 10) === 71,
     `${early.axisFrom} → ${later.axisFrom} → ${eased.axisFrom}`,
   );
-  // Eight more notches from 70.8 s land on 70.8 x 1.18^8 = 266 s: still inside
-  // the five-minute band that the 1 s series covers. Wait for the ease to
-  // finish so the assertion reads the target, not whichever frame it caught.
   for (let notch = 0; notch < 8; notch += 1) await panel.wheel('[data-chart="live"]', 120);
   await panel.wait(500);
   const fourMinutes = await panel.read();
@@ -2375,11 +2272,9 @@ try {
   for (let notch = 0; notch < 32; notch += 1) await panel.wheel('[data-chart="live"]', -120);
   const closest = await panel.read();
   check('UI-34 the wheel narrows it back to the floor', closest.axisFrom === '60 s ago', String(closest.axisFrom));
-  // The reset path itself, with its minute shortened to what a test can wait.
   await panel.fastZoomReset(400);
   await panel.wheel('[data-chart="live"]', 120);
   const armed = await panel.read();
-  // The reset waits for the pointer to leave: that is what "not hovering" means.
   await panel.leave('[data-chart="live"]');
   await panel.wait(1_400);
   const resetUi = await panel.read();
@@ -2465,9 +2360,6 @@ try {
   await panel.click('.subs-toggle');
   await panel.wait(400);
 
-  // Clicking a roster row filters the step chart at once. The bars were cached
-  // on the list object alone, so the filter waited for the next step to land:
-  // on a quiet session it never showed.
   const filterBase = state();
   const filtered = {
     ...filterBase,
@@ -2495,8 +2387,6 @@ try {
   const wholeTree = await panel.read();
   check('panel draws the whole tree again on a second click', wholeTree.stepFills.length === 3, `${wholeTree.stepFills.length} bars`);
 
-  // The rows are toggles to a keyboard too: focusable, announced as buttons
-  // with their pressed state, and Enter filters exactly as a click does.
   const rowA = wholeTree.subRows.find((row) => row.member === 'ses_sub_a');
   check(
     'panel exposes each roster row as a focusable toggle',
@@ -2514,8 +2404,6 @@ try {
   await panel.key('.sub-detail[data-member="ses_sub_a"]', ' ');
   await panel.wait(300);
 
-  // The filtered member leaves the tree (quiet for an hour): its row and its
-  // steps are gone, and the filter must go with them, not hold the chart empty.
   await panel.click('.sub-detail[data-member="ses_sub_a"]');
   await panel.wait(300);
   await panel.set({ ...state(), stepsSeq: 41, subagents: { ...state().subagents, count: 1, members: [filtered.subagents.members[1]] } });
@@ -2538,8 +2426,6 @@ try {
   await panel.set(state());
   const backUi = await panel.read();
   check('UI-33 the footer returns to live', backUi.footText === 'live from OpenCode events', String(backUi.footText));
-  // A sustained burst, not one sample: the curve is smoothed, so a single
-  // 250 ms spike never reaches the peak and must not move the line.
   await panel.set(state({ series: { d: [0, 250, 500, 750, 1000, 1250], step: 250, t0: Date.now() - 6_000, v: [30, 900, 900, 900, 900, 900] } }));
   const burst = await panel.read();
   check(
@@ -2555,8 +2441,6 @@ try {
     `y ${settled.peakLineY}`,
   );
 
-  // Graph change: the rendered points, bars and both references must share
-  // the very same geometry while their numbers remain in raw t/s units.
   const graphRates = [50, 100, 250, 3000];
   const graphState = state({
     rates: { avg: 150, peak: 3000 },
@@ -2595,11 +2479,6 @@ try {
     `dot ${slowGraph.chartGeometry[0].dotY}, peak ${slowGraph.peakLineY}`,
   );
 
-  // --- budget ----------------------------------------------------------------
-  // A limit is set from the Cost block's chip, stored in the extension's server
-  // storage, colours the number that reached it and toasts once when a number
-  // crosses it while the panel watches. The canned answer has no book: its
-  // total is $0.31 recorded, its last turn $0.08.
   const SESSION_FIELD = '.budget-fields > :nth-child(1) input';
   const TURN_FIELD = '.budget-fields > :nth-child(2) input';
   const SAVE = '.budget-actions > :nth-child(1)';
@@ -2652,7 +2531,6 @@ try {
     JSON.stringify(budgetUnder.stored) === '{"session":0.5,"turn":null}' &&
       budgetUnder.chip === 'budget 62%' &&
       budgetUnder.totalOver === 'false' &&
-      // The old limit leaves the title with the save, not with the next poll.
       !/session budget/.test(budgetUnder.totalTitle),
     JSON.stringify(budgetUnder),
   );
@@ -2689,11 +2567,6 @@ try {
     JSON.stringify(budgetCleared),
   );
 
-  // --- robustness -----------------------------------------------------------
-  // An exception inside a frame must not stop the frame loop: the headline,
-  // the zoom and the reset clocks all live there. A step list with a hole in it
-  // makes the bar easing throw on every frame; the next good answer must still
-  // move the headline.
   const holeSteps = Array.from({ length: 30 }, (_, index) => ({
     aborted: false,
     at: Date.now() - (30 - index) * 10_000,
@@ -2716,8 +2589,6 @@ try {
   );
   await panel.leave('[data-chart="steps"]');
 
-  // The wheel eases the live window over a few frames; a reader who asked for
-  // less motion gets the new window on the next frame.
   const easedPage = await run('panel');
   const easedAxis = await easedPage.wheelFrames('[data-chart="live"]', 100, 2);
   check('panel eases the live zoom by default', easedAxis !== '71 s ago' && /^6\d s ago$/.test(easedAxis ?? ''), String(easedAxis));
@@ -2738,8 +2609,6 @@ try {
   check('panel does not slide the curve for a reader who asked for less motion', calmSlide.moves === 0, JSON.stringify(calmSlide));
   await browser(['set', 'media', 'dark']);
 
-  // A short frame plus a busy roster used to squeeze the Steps block below its
-  // content, so the axis and legend overflowed under the footer.
   const crowded = state({
     status: 'streaming',
     subagents: { active: [1, 2, 3, 4].map((i) => ({ id: `ses_over_${i}`, title: `child ${i}`, status: 'streaming', tps: 40 })), count: 4, loading: 4, partial: 0, running: 4, streaming: 4, tool: 0, members: [] },
@@ -2758,7 +2627,6 @@ try {
   );
   await browser(['eval', `document.getElementById('f').style.height = '900px'`]);
 
-  // --- the Work Status section --------------------------------------------
   const status = await run('status');
   const sIdle = await status.read();
   check('status draws all eight cells', sIdle.cells.join(',') === 'In,Out,Think,Total out,Cache,Cache hit,TTFT,Consumed', sIdle.cells.join(','));
@@ -2774,9 +2642,6 @@ try {
     /IN/.test(sIdle.text) && !/API/.test(sIdle.text) && !/\$/.test(sIdle.text),
     sIdle.text.slice(0, 60),
   );
-  // The service sends this section only the fields it draws. A reduced answer
-  // must paint the same cells and spark: a field this frame still reads would
-  // show up as a missing cell or an exception.
   const statusFull = state();
   await status.set(statusFull);
   const fullAnswerUi = await status.read();
@@ -2876,8 +2741,6 @@ try {
     `${statusSwitched.tps} ${statusSwitched.tpsTier} ${statusSwitched.lastRateTier}`,
   );
 
-  // Same rule as the panel: no stale totals, and no late answer for the session
-  // that left may paint it back.
   const statusSlowOld = state({ status: 'idle', live: { ...state().live, tps: 0 }, totals: { ...state().totals, input: 999_000, consumed: 999_000 } });
   await status.set(statusSlowOld);
   check('status draws the session before a slow switch', /999k/.test((await status.read()).text), '999k');
@@ -2898,8 +2761,6 @@ try {
   const statusFinal = await status.read();
   check('status draws the session it switched to', /7\.0k/.test(statusFinal.text), statusFinal.text.slice(0, 60));
 
-  // A finished recording's spark keeps the live clock too: it scrolls away
-  // with time rather than freezing on an old end.
   const sparkEnd = Date.now() - 2 * 3_600_000;
   await status.set(
     state({
@@ -2912,7 +2773,6 @@ try {
   check('status treats an old recording as history, not a frozen graph', oldSpark.sparkD === null, String(oldSpark.sparkD).slice(0, 40));
   await status.set(state());
 
-  // The dot as well: a generating session's breathing dot is not the next one's.
   await status.set(state({ status: 'streaming' }));
   const statusHot = await status.read();
   await status.delay(1500);
@@ -2933,7 +2793,6 @@ try {
   check('Work Status curve follows display frames without pointer input', statusCadence.frames >= 10 && statusCadence.changed >= statusCadence.frames * 0.8, JSON.stringify(statusCadence));
   const statusHighRefresh = await status.fastFrames();
   check('Work Status curve draws on every 120 Hz callback', statusHighRefresh === 40, `${statusHighRefresh} draws / 40 frames`);
-  // The spark is the same free-running loop: idle still scrolls it, at 5 fps.
   await status.set(state({ status: 'idle' }));
   await new Promise((resolve) => setTimeout(resolve, 400));
   const idleSparkDraws = await status.drawRate(1_000, '[data-chart="spark"] path[data-role="spark-line"]');
@@ -2954,7 +2813,6 @@ try {
   );
   await status.set(state());
 
-  // A section with no chat open says why it is empty instead of drawing a box.
   await status.switchSession(state(), null);
   const statusEmpty = await status.read();
   check('status says why it is empty with no session', /Open a chat to read its usage/.test(statusEmpty.text), statusEmpty.text.slice(0, 60));
@@ -2964,7 +2822,6 @@ try {
   try {
     await browser(['close']);
   } catch {
-    /* the browser may already be gone */
   }
 }
 

@@ -1,10 +1,6 @@
-// Shared price-book builder used by both scripts/sync-prices.mjs and the
-// service's background refresher so offline snapshots and live refreshes
-// produce the exact same schema and provider filter.
 
 export const PRICE_SOURCE = 'https://models.dev/api.json';
 
-// Order is alphabetical; buildPriceBook preserves that order.
 export const PROVIDERS = {
   anthropic: { name: 'Anthropic', source: 'Anthropic list' },
   commandcode: { name: 'Command Code', source: 'Command Code list' },
@@ -15,7 +11,6 @@ export const PROVIDERS = {
   'opencode-go': { name: 'OpenCode Go', source: 'OpenCode Go card' },
 };
 
-// Static: how an OpenCode provider or model name reaches a card.
 export const ALIASES = {
   providers: {
     'antigravity-acp': 'google',
@@ -71,7 +66,6 @@ function modelCard(id, raw) {
   return card;
 }
 
-/** Build a validated price book from a models.dev API payload. */
 export function buildPriceBook(api, checkedAt) {
   const providers = {};
   for (const id of Object.keys(PROVIDERS).sort()) {
@@ -94,7 +88,6 @@ export function buildPriceBook(api, checkedAt) {
   };
 }
 
-/** True when a parsed object looks like a complete v1 price book. */
 export function isValidPriceBook(book) {
   if (!book || typeof book !== 'object' || book.version !== 1) return false;
   if (typeof book.checkedAt !== 'string' || !book.checkedAt) return false;

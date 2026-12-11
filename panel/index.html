@@ -21,9 +21,6 @@
         display: flex;
         flex-direction: column;
       }
-      /* The hidden attribute always wins. A class that sets display (.block is
-         flex) outranks the browser's own [hidden] rule, which left an empty
-         "Models" heading on every single-model session. */
       [hidden] {
         display: none !important;
       }
@@ -68,11 +65,6 @@
         color: var(--oc-muted);
         white-space: nowrap;
       }
-      /* The dot and its halo. The halo is a round gradient hung off the dot, not
-         a box-shadow: a shadow cast by a 7px box is a blurred rounded square,
-         and at this size the corners read square. The gradient is round at every
-         size and fades like light. It carries the state colour; the core pulses
-         inside it, and both breathe on the same clock. */
       .dot {
         position: relative;
         width: 7px;
@@ -95,19 +87,15 @@
           transparent 95%
         );
         opacity: 0;
-        /* A state change drops the animation; this fades the halo out instead
-           of blinking it away. */
         transition: opacity 220ms ease, transform 220ms ease;
         pointer-events: none;
       }
-      /* Dim at rest: no glow, nothing moving. */
       .dot[data-state='idle'],
       .dot:not([data-state]) {
         background: var(--oc-muted);
         opacity: 0.45;
         animation: none;
       }
-      /* Tokens arriving: a slow breathing glow in the success colour. */
       .dot[data-state='streaming'] {
         --dot-glow: var(--oc-success);
         background: var(--oc-success);
@@ -116,7 +104,6 @@
       .dot[data-state='streaming']::before {
         animation: halo-breathe 2.4s ease-in-out infinite;
       }
-      /* A turn is running without the model: a sharper, uneven orange glow. */
       .dot[data-state='tool'],
       .dot[data-state='waiting'] {
         --dot-glow: var(--oc-warning);
@@ -230,10 +217,6 @@
         font-variant-numeric: tabular-nums;
         transition: color 250ms ease, text-shadow 250ms ease;
       }
-      /* The rate's colour is its tier: slow matte red, steady green, fast sky
-         blue, blazing golden, ultra violet. The top two glow softly; the hexes
-         are fixed so a rate reads the same in every theme. It colours the live
-         headline and the last measured step alike. */
       .meter [data-tier='slow'] {
         color: #c96a6a;
       }
@@ -279,7 +262,6 @@
         height: auto;
         display: block;
       }
-      /* Both charts answer the pointer with a readout; the cursor says so. */
       [data-chart='live'],
       [data-chart='steps'] {
         cursor: crosshair;
@@ -297,8 +279,6 @@
         width: 100%;
         height: 100%;
       }
-      /* The dot is centred on now, at the SVG's right edge. Let its outer half
-         use the existing rail padding instead of clipping it to a semicircle. */
       .chart[data-chart='live'] {
         overflow: visible;
       }
@@ -565,8 +545,6 @@
       .steps-axis[hidden] {
         display: none;
       }
-      /* The axis row carries three spans: start, now and the hovered step's
-         readout. Only one pair is ever shown. */
       .steps-axis [hidden] {
         display: none;
       }
@@ -632,8 +610,6 @@
         font-size: 10.5px;
         white-space: nowrap;
       }
-      /* A limit that was reached: the number and the chip take the warning
-         colour; the words are in the titles, so colour is never the only cue. */
       .cost-grid .cell-value[data-over='true'],
       .chip.budget-chip[data-over='true'] {
         color: var(--oc-warning);
@@ -668,8 +644,6 @@
         display: none;
       }
       .block.steps {
-        /* Grow into spare height, never shrink below the head, chart, axis
-           and legend: a squeezed block let them overflow onto the footer. */
         flex: 1 0 auto;
         min-height: 210px;
       }

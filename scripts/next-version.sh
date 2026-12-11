@@ -1,14 +1,4 @@
 #!/usr/bin/env bash
-# What the next `stable` should be called — or `none` when nothing ships.
-#
-# A release is for changes that affect the application: the frames, the service,
-# the shared modules, or the extension manifest. Docs, README, comments, tooling
-# and other non-behavioural edits are committed and pushed without a version
-# bump and without a tag.
-#
-#   scripts/next-version.sh          v1.2.3, or none
-#   scripts/next-version.sh 2.0.0    the owner named it; that wins
-#   scripts/next-version.sh --why    what it counted
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -17,8 +7,6 @@ base=${last#v}
 IFS=. read -r major minor patch <<< "$base"
 
 shipped=$(git diff --name-only "${last}..HEAD" -- panel status service shared | wc -l | tr -d ' ')
-# Any manifest change ships; a nested contribution key can move without the
-# top-level one. A version bump alone is bookkeeping, not a change to ship.
 manifest=$(git diff -U0 "${last}..HEAD" -- package.json | grep -E '^[+-][^+-]' | grep -vc '"version"' || true)
 subjects=$(git log --format=%s "${last}..HEAD" 2>/dev/null || true)
 breaking=$(printf '%s\n' "$subjects" | grep -cE '^breaking(\(|:|!)|^[a-z]+(\([^)]*\))?!:' || true)

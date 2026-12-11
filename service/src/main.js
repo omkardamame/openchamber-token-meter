@@ -1,7 +1,3 @@
-// Local service for the Token Meter extension.
-// Reads the open session's usage from the OpenCode server the host is using,
-// through the loopback proxy the host provides for `provides: ["opencode"]`.
-// The panel never sees the URL or the token; it only asks this process.
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import {
@@ -32,43 +28,25 @@ const BASE = process.env.OPENCHAMBER_OPENCODE_URL ?? '';
 
 const STREAM_MAX_MS = 55_000;
 const STREAM_RETRY_MS = 2_000;
-// A clean close (server restart, idle eviction) must not turn into a busy loop.
 const STREAM_REOPEN_MS = 300;
 const API_TIMEOUT_MS = 8_000;
-// Re-reading a session's history every 20 s cost up to 800 messages a turn and
-// could drag the totals back while a step was still in flight.
 const HISTORY_RECONCILE_MS = 300_000;
 const FIRST_LOAD_BUDGET_MS = 6_000;
 const HOT_MS = 30_000;
 const COLLECTOR_TTL_MS = 10 * 60_000;
-// Watched sessions; each carries its own subagent tree.
 const MAX_COLLECTORS = 6;
-// `?parentID=` answers the children of one session in a few KB, so the tree can
-// be kept fresh without scanning every session on the machine.
 const LINEAGE_MS = 30_000;
 const LINEAGE_RETRY_MS = 60_000;
 const LINEAGE_DEPTH = 4;
-// Every subagent costs one read per lineage pass, so this is a ceiling on
-// requests, not on the tree: 200 covers any real tree and still bounds a run
-// away tree. "Unlimited" would let one session hold the service open.
 const MAX_SUBAGENTS = 200;
-// The same hour the roster uses: past it, a child is not walked or listed.
 const MAX_SUBAGENT_AGE_MS = 60 * 60_000;
 const SUBAGENT_HISTORY_RETRY_MS = 15_000;
 const TICK_MS = 250;
 const MAX_RECORDINGS = 200;
 const RECORDING_SAVE_MS = 5_000;
-// Test seam only: the suites shorten the scan instead of waiting 30 s.
 const RECORDING_SCAN_MS = Math.max(100, Number(process.env.TOKEN_METER_SCAN_MS) || 30_000);
-// A record nobody has touched for this long is history, not a running turn.
-// Discovery uses it to avoid resurrecting a graph from a stale busy flag.
 const DISCOVERY_FRESH_MS = 10 * 60_000;
-// A record older than this cannot prove a turn is still running: OpenCode keeps
-// `busy` after a turn when the idle event was missed or the service restarted.
 const RECORD_FRESH_MS = Math.max(50, Number(process.env.TOKEN_METER_RECORD_FRESH_MS) || 15_000);
-// An unopened session only feeds the live curve; opening it loads the full
-// thousand-step history. Keeping that history for every remembered session
-// would cost far more memory than the graph it draws.
 const AUTO_STEPS = 120;
 
 if (!PORT || !TOKEN) {
@@ -114,8 +92,6 @@ export function createService({
   let priceTimer = null;
   const priceOverrides = overrides ?? loadPriceOverrides({ file: priceOverrideFile(dataDir), log });
   const recordings = createRecordingStore({ dataDir, log, maxSessions: MAX_RECORDINGS });
-  // A session-lifetime base for `stepsSeq`: a recreated collector must not
-  // reproduce a token the frame already holds with different content.
   let seqEpoch = 0;
   const SEQ_STRIDE = 1_000_000;
   let captureError = null;
@@ -134,8 +110,6 @@ export function createService({
       collector.series = saved.series;
       collector.seriesLong = saved.seriesLong;
       collector.seriesWide = saved.seriesWide;
-      // A recording written before the settle fix can freeze on its last rate;
-      // a finished turn is zero at its end. Earlier samples stay untouched.
       const last = collector.series.at(-1);
       if (saved.endedAt && last && last.v > 0) {
         const at = Math.min(saved.endedAt, last.t + 250);
@@ -146,13 +120,6 @@ export function createService({
     return collector;
   };
   const applyCaptureRecord = (collector, record) => {
-    // A record read can finish after newer SSE lifecycle events. Its counters
-    // are still useful, but its stale busy flag must not resurrect a finished
-    // recording or interrupt a new turn.
-    // Trust is directional: a record may always settle a turn (it says idle),
-    // but only a live event or a fresh record that claims busy may start one.
-    // A stale `busy` is OpenCode keeping the flag after the turn, and a stale
-    // record must never pin a graph "live" forever either.
     const recordAt = record?.time?.updated ?? record?.time?.created ?? null;
     const saysWorking = Boolean(record?.time?.busy && (!record?.time?.idle || record.time.busy > record.time.idle));
     const newerEvents = recordAt !== null && (collector.captureEventAt ?? 0) > recordAt;
@@ -184,10 +151,6 @@ export function createService({
     }
   })();
 
-  // `types` narrows the subscription so the machine's other sessions and its
-  // tool chatter never reach this process. One event type the service handles
-  // is not subscribable, and any unknown value makes the whole request a 400,
-  // so the list is explicit and the stream falls back to unfiltered on a 400.
   const subscribeTypes = [...LIVE_TYPES].filter((type) => type !== 'session.usage.recorded');
   let filterStream = true;
 
@@ -223,12 +186,8 @@ export function createService({
     collector.touchedAt = Date.now();
     collector.watched = true;
     collector.watchedAt = collector.touchedAt;
-    // Only watched sessions count against the limit; a subagent exists because
-    // its parent is watched and leaves with it.
     const watched = [...collectors.values()].filter((item) => item.watched);
     if (watched.length > MAX_COLLECTORS) {
-      // Never drop a session that is streaming, or one whose subagent is: it is
-      // the tree the user is watching.
       const idle = watched
         .filter(
           (item) =>
@@ -240,20 +199,11 @@ export function createService({
     }
     void refreshLineage(collector);
     void readTurnStart(collector);
-    // A recording restored as active may have finished while the service was
-    // down; its own record settles the status the stream cannot replay.
     if (collector.capturePendingRecord) void learnSession(id);
     return collector;
   };
 
-  /**
-   * The watched session followed by every collector below it. A subagent's own
-   * session names its parent, so the tree is walked from the parent ids the
-   * service already holds; no extra read happens per poll.
-   */
   let childIndex = null;
-  // Any insert, delete or re-parent invalidates the cached index. Sessions are
-  // created and dropped rarely; the tick reads trees four times a second.
   const reindex = () => {
     childIndex = null;
   };
@@ -281,11 +231,8 @@ export function createService({
     return tree;
   };
 
-  /** Drop a watched session and the subagents that only existed for it. */
   const dropTree = (root) => {
     for (const member of treeOf(root)) {
-      // A subagent the user also has open keeps its own collector; it simply
-      // becomes a root of its own.
       if (member !== root && member.watched) {
         member.parentId = null;
         reindex();
@@ -315,11 +262,6 @@ export function createService({
     return collector;
   };
 
-  /**
-   * Ask OpenCode for the children of a session, then of each child: subagents
-   * can spawn subagents. A read costs a few KB and is throttled, so the tree is
-   * correct for sessions that finished before the meter was opened too.
-   */
   const refreshLineage = async (root) => {
     if (!base || !upstreamIsLoopback || root.lineageLoading) return;
     const now = Date.now();
@@ -328,10 +270,6 @@ export function createService({
     root.lineageLoading = true;
     root.lineageTriedAt = now;
     try {
-      // The root's own record is the only status source after a missed event:
-      // the event stream is cut every 55 s and a child's record is re-read every
-      // 30 s, but the root's was not. Read it alongside the children so a slow
-      // record cannot delay the subagent scan.
       const own = apiGet(`/api/session/${encodeURIComponent(root.id)}`).catch((error) => {
         log(`token-meter: could not read ${root.id}: ${error?.message ?? error}`);
         return null;
@@ -343,14 +281,9 @@ export function createService({
         const { id, depth } = queue.shift();
         if (depth > LINEAGE_DEPTH) continue;
         const answer = await apiGet(`/api/session?parentID=${encodeURIComponent(id)}&limit=200`);
-        // The panel may have moved on and dropped this tree while the read was
-        // in flight; its subagents must not outlive it.
         if (!collectors.has(root.id)) return;
         for (const record of Array.isArray(answer?.data) ? answer.data : []) {
           if (!record?.id || record.id === root.id || seen.has(record.id)) continue;
-          // A child that has been quiet for an hour is not part of this tree any
-          // more; walking it would cost a read per pass for a tombstone. One we
-          // already hold is left alone — it may still be the session on screen.
           const quietSince = record.time?.updated ?? record.time?.created ?? 0;
           if (!collectors.has(record.id) && quietSince && Date.now() - quietSince > MAX_SUBAGENT_AGE_MS) continue;
           seen.add(record.id);
@@ -371,16 +304,8 @@ export function createService({
     }
   };
 
-  /**
-   * A session that is not in any watched tree yet sent an event. Place it by
-   * its parent chain, so a subagent created after the last lineage read shows
-   * up on its own instead of waiting for the next one. Unknown sessions that
-   * belong to nobody watched are remembered and not read again for a minute.
-   */
   const learning = new Set();
   const missedAt = new Map();
-  // Learn lineage after attaching the event immediately. Waiting for an HTTP
-  // record used to discard every early delta of a session with no panel open.
   const automaticCollector = (id) => {
     if (!/^ses[\w-]{1,120}$/.test(id)) return null;
     if (collectors.has(id)) return collectors.get(id);
@@ -441,12 +366,6 @@ export function createService({
     }
   };
 
-  /**
-   * The last user message starts the current (or last) turn. A collector opened
-   * mid-turn never saw `session.execution.started`, so its last-turn cost has no
-   * boundary; the message's own time gives one. A live turn start is later and
-   * is kept. Failure is logged, not fatal: the cost cell shows a dash.
-   */
   const readTurnStart = async (collector, force = false) => {
     if (!base || !upstreamIsLoopback || collector.turnStartLoading) return;
     const now = Date.now();
@@ -472,7 +391,6 @@ export function createService({
       const existed = collectors.has(sessionId);
       const collector = automaticCollector(sessionId);
       if (!collector) return;
-      // A service opened mid-step may first see a delta, not a step-start.
       if (!existed && /^session\.(text|reasoning|tool\.input)\./.test(event.type)) {
         collector.status = 'streaming';
         collector.turnActive = true;
@@ -487,12 +405,9 @@ export function createService({
       if (!collector.captureRecordKnown) void learnSession(sessionId);
       return;
     }
-    // A form may name its session only inside the form itself.
     for (const collector of collectors.values()) applyEvent(collector, event);
   };
 
-  // Bootstrap sessions already running when OpenChamber starts. SSE remains
-  // the primary source; this bounded scan also recovers after a stream outage.
   const discoverRunning = async () => {
     if (discoveryLoading || state.stopping || !base || !upstreamIsLoopback) return;
     discoveryLoading = true;
@@ -506,8 +421,6 @@ export function createService({
         const idle = record?.time?.idle;
         const known = collectors.get(record?.id);
         if (!known && !(busy && (!idle || busy > idle))) continue;
-        // Only a freshly updated record can start a graph for a chat we have
-        // never seen: OpenCode can retain `busy` after the turn is over.
         if (!known && !(record?.time?.updated > Date.now() - DISCOVERY_FRESH_MS)) continue;
         const collector = known ?? automaticCollector(record.id);
         if (!collector) continue;
@@ -515,9 +428,6 @@ export function createService({
         applyCaptureRecord(collector, record);
         if (record.parentID && !collectors.has(record.parentID)) void learnSession(record.id);
       }
-      // A busy chat can fall off the recent list or be deleted while the event
-      // stream is disconnected. Recheck a bounded batch instead of retaining
-      // zombie "active" collectors forever and exhausting the recording cap.
       const unseen = [...collectors.values()].filter((item) => (working(item) || item.capturePendingRecord) && !listed.has(item.id))
         .sort((a, b) => (a.captureLastCheckedAt ?? 0) - (b.captureLastCheckedAt ?? 0)).slice(0, 8);
       await Promise.all(unseen.map(async (collector) => {
@@ -533,7 +443,6 @@ export function createService({
             collector.stream = null;
             collector.pendingTools = 0;
             collector.captureFinishedAt = Date.now();
-            // The session is gone; a restored pending recording must settle.
             collector.capturePendingRecord = false;
           } else log(`token-meter: could not reconcile graph ${collector.id}: ${error?.message ?? error}`);
         }
@@ -554,46 +463,28 @@ export function createService({
       tick(collector, now, tree);
       collector.captureDirty = true;
     } else if (collector.capturePendingRecord) {
-      // A restored recording waits for its record read before it can end. Until
-      // then the session is idle, and the graph must still reach `now` at zero
-      // instead of freezing on its last rate.
       tick(collector, now, tree);
     } else if (collector.captureStartedAt && !collector.captureEndedAt) {
       const last = collector.series.at(-1)?.t ?? null;
-      // Settle one cadence after the last tick (not halfway across a long gap
-      // detected late), so a finished graph drops to zero instead of ending
-      // high and being held at the edge by the frame.
       const settleAt = last === null ? now : last + 250;
-      // A turn that never generated (a permission or tool wait) is not a graph:
-      // keep the slot for a real one, and do not show a flat recorded line.
       if (!collector.series.some((point) => point.v > 0) && !recordings.get(collector.id)) {
         collector.captureStartedAt = null;
         collector.captureEndedAt = null;
         collector.capturePendingRecord = false;
         collector.captureDirty = false;
-        // Nothing was generated, so there is no curve to keep (not even the
-        // idle zeros every tick just added).
         collector.series = [];
         collector.seriesLong = [];
         collector.seriesWide = [];
         return;
       }
-      // Never invent "now" when nothing observed the end: a recording restored
-      // from disk settles next to its last sample, so its window still has the
-      // curve instead of being empty.
       const end = Math.max(collector.captureFinishedAt ?? 0, settleAt);
       tickFinal(collector, settleAt, tree);
       collector.captureEndedAt = end;
       recordings.capture(collector, end);
       collector.captureDirty = false;
     } else if (collector.watched && (collector.captureStartedAt || collector.series.length)) {
-      // A watched session that has a curve keeps drawing a flat line after its
-      // turn: the meter has always shown zero right up to `now`. A session
-      // never recorded stays empty so the frame can say so.
       tick(collector, now, tree);
     }
-    // Only the automatic tail is bounded: once a history has been read (a
-    // watched session or a subagent of one) its chart keeps every step it loaded.
     if (!collector.watched && collector.historyAt === 0 && collector.steps.length > AUTO_STEPS) {
       collector.steps.splice(0, collector.steps.length - AUTO_STEPS);
     }
@@ -638,9 +529,6 @@ export function createService({
   }
 
   async function streamLoop() {
-    // The stream is cut by our own 55 s timer and reopened at once; saying
-    // "connecting" for that reopening made the panel footer flicker every
-    // minute. Only a stream that really has to be re-established says so.
     let recycled = false;
     while (!state.stopping) {
       if (!base || !upstreamIsLoopback) {
@@ -658,8 +546,6 @@ export function createService({
         controller.abort();
       }, STREAM_MAX_MS);
       try {
-        // Ask only for the events this service reads: the stream carries tool
-        // progress and shell chatter for every session on the machine.
         const streamUrl = new URL(`${base}/api/event`);
         if (filterStream) for (const type of subscribeTypes) streamUrl.searchParams.append('types', type);
         const answer = await fetchImpl(streamUrl.toString(), {
@@ -708,9 +594,6 @@ export function createService({
       if (!collector.watched || now - collector.watchedAt > HOT_MS) continue;
       void refreshLineage(collector);
       for (const member of tree) {
-        // A subagent's history is read for the step chart; its totals come from
-        // OpenCode's usage record, which is exact and cheaper. Never load a
-        // half-finished step: wait for the child to go quiet.
         const mayLoad =
           member !== collector &&
           member.historyAt === 0 &&
@@ -724,7 +607,6 @@ export function createService({
   }, TICK_MS);
   ticker.unref?.();
   const saveTimer = setInterval(() => {
-    // Copy snapshots once per disk batch, not on every delta or 250 ms tick.
     for (const collector of collectors.values()) {
       if (!collector.captureDirty) continue;
       recordings.capture(collector, Date.now());
@@ -748,10 +630,7 @@ export function createService({
 
   const server = http.createServer((req, res) => {
     handle(req, res).catch((error) => {
-      // A failed route is a bug in this process, not a quiet 200.
       log(`token-meter: ${req.method} ${req.url} failed: ${error?.message ?? error}`);
-      // The caller may be gone by now: a write on a closed socket is the one
-      // failure that would take the whole service down.
       if (res.destroyed || res.writableEnded) return;
       if (!res.headersSent) json(res, 500, { ok: false, error: 'internal error' });
       else res.destroy();
@@ -793,16 +672,8 @@ export function createService({
         return;
       }
       const now = Date.now();
-      // Only reconcile while the session is quiet: a rebuild during a turn would
-      // count a half-finished step and make the totals dip. A failed read waits
-      // 15 s, so a broken upstream is not hammered once per poll.
       const stale = now - collector.historyAt > HISTORY_RECONCILE_MS && !collector.turnActive;
-      // A first load the 6 s deadline cut short finished nothing, so waiting for
-      // the reconcile would leave it short for five minutes; read it again once
-      // the turn is over, in the background.
       const cutRetry = collector.historyCut && !collector.turnActive && now - collector.historyAt > 15_000;
-      // A turn start missed while the stream was down is corrected with the
-      // same slow cadence as the history.
       if (stale) void readTurnStart(collector, true);
       const mayLoad =
         !collector.loading &&
@@ -818,10 +689,6 @@ export function createService({
       const snapshotAt = Date.now();
       sampleCollector(collector, snapshotAt, tree);
       const answer = snapshot(collector, snapshotAt, tree, activePriceBook, priceOverrides);
-      // The Work Status section draws a spark and counters: `status`, `live`,
-      // `totals`, the fine series and the step sequence. Everything else it
-      // would parse and discard (the step list alone is 90% of a first answer).
-      // The panel keeps the full answer and only skips a list it already has.
       const statusSurface = url.searchParams.get('surface') === 'status';
       if (statusSurface) {
         delete answer.steps;
