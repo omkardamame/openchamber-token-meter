@@ -28,7 +28,7 @@ export const PRICE_BOOK = {
       }
     }
   },
-  "checkedAt": "2026-11-25",
+  "checkedAt": "2026-12-11",
   "currency": "USD",
   "providers": {
     "anthropic": {
@@ -187,28 +187,6 @@ export const PRICE_BOOK = {
           "name": "Claude Opus 5.5",
           "tiers": [],
           "release": "2026-09-22"
-        },
-        "claude-sonnet-4-5": {
-          "cost": {
-            "cacheRead": 0.3,
-            "cacheWrite": 3.75,
-            "input": 3,
-            "output": 15
-          },
-          "name": "Claude Sonnet 4.5 (latest)",
-          "tiers": [],
-          "release": "2025-09-29"
-        },
-        "claude-sonnet-4-5-20250929": {
-          "cost": {
-            "cacheRead": 0.3,
-            "cacheWrite": 3.75,
-            "input": 3,
-            "output": 15
-          },
-          "name": "Claude Sonnet 4.5",
-          "tiers": [],
-          "release": "2025-09-29"
         },
         "claude-sonnet-4-6": {
           "cost": {
@@ -889,17 +867,6 @@ export const PRICE_BOOK = {
           "tiers": [],
           "release": "2026-09-29"
         },
-        "inclusionai/ling-3.1-flash:free": {
-          "cost": {
-            "cacheRead": 0,
-            "cacheWrite": 0,
-            "input": 0,
-            "output": 0
-          },
-          "name": "Ling 3.1 Flash",
-          "tiers": [],
-          "release": "2026-09-29"
-        },
         "meituan/LongCat-2.0": {
           "cost": {
             "cacheRead": 0.006,
@@ -910,6 +877,17 @@ export const PRICE_BOOK = {
           "name": "LongCat-2.0",
           "tiers": [],
           "release": "2026-06-30"
+        },
+        "meta/muse-ember-1.1": {
+          "cost": {
+            "cacheRead": 0.002,
+            "cacheWrite": 0,
+            "input": 0.07,
+            "output": 0.35
+          },
+          "name": "Muse Ember 1.1",
+          "tiers": [],
+          "release": "2026-12-08"
         },
         "meta/muse-spark-1.1": {
           "cost": {
@@ -1108,28 +1086,6 @@ export const PRICE_BOOK = {
           "name": "Ornith 1.5 122B",
           "tiers": [],
           "release": "2026-10-20"
-        },
-        "poolside/laguna-s-2.1-free": {
-          "cost": {
-            "cacheRead": 0,
-            "cacheWrite": 0,
-            "input": 0,
-            "output": 0
-          },
-          "name": "Laguna S 2.1",
-          "tiers": [],
-          "release": "2026-07-21"
-        },
-        "reflection/beam:free": {
-          "cost": {
-            "cacheRead": 0,
-            "cacheWrite": 0,
-            "input": 0,
-            "output": 0
-          },
-          "name": "Beam 1.0",
-          "tiers": [],
-          "release": "2026-10-05"
         },
         "sakana/fugu-ultra": {
           "cost": {
@@ -1336,7 +1292,7 @@ export const PRICE_BOOK = {
           },
           "name": "GLM-5.3-FlashX",
           "tiers": [],
-          "release": "2026-08-26"
+          "release": "2026-09-18"
         },
         "zai-org/GLM-5": {
           "cost": {
@@ -1358,7 +1314,7 @@ export const PRICE_BOOK = {
           },
           "name": "GLM-5.2",
           "tiers": [],
-          "release": "2026-06-13"
+          "release": "2026-06-16"
         },
         "zai-org/GLM-5.2-Fast": {
           "cost": {
@@ -1369,7 +1325,7 @@ export const PRICE_BOOK = {
           },
           "name": "GLM-5.2-Fast",
           "tiers": [],
-          "release": "2026-06-13"
+          "release": "2026-06-16"
         },
         "zai-org/GLM-5.3": {
           "cost": {
@@ -1526,23 +1482,13 @@ export const PRICE_BOOK = {
         },
         "gemini-2.5-pro": {
           "cost": {
-            "cacheRead": 0.125,
+            "cacheRead": 0.075,
             "cacheWrite": 0,
-            "input": 1.25,
-            "output": 10
+            "input": 0.75,
+            "output": 3.75
           },
           "name": "Gemini 2.5 Pro",
-          "tiers": [
-            {
-              "cost": {
-                "cacheRead": 0.25,
-                "cacheWrite": 0,
-                "input": 2.5,
-                "output": 15
-              },
-              "minContext": 200000
-            }
-          ],
+          "tiers": [],
           "release": "2025-06-17"
         },
         "gemini-2.5-pro-preview-tts": {
@@ -1743,10 +1689,10 @@ export const PRICE_BOOK = {
         },
         "gemini-4-argon": {
           "cost": {
-            "cacheRead": 0.1,
+            "cacheRead": 0.2,
             "cacheWrite": 0,
-            "input": 2,
-            "output": 10
+            "input": 4,
+            "output": 20
           },
           "name": "Gemini 4 Argon",
           "tiers": [],
@@ -1754,10 +1700,10 @@ export const PRICE_BOOK = {
         },
         "gemini-4-carbon": {
           "cost": {
-            "cacheRead": 0.1,
+            "cacheRead": 0.2,
             "cacheWrite": 0,
-            "input": 2,
-            "output": 10
+            "input": 4,
+            "output": 20
           },
           "name": "Gemini 4 Carbon",
           "tiers": [],
@@ -1878,17 +1824,6 @@ export const PRICE_BOOK = {
       "name": "OpenAI",
       "source": "OpenAI list",
       "models": {
-        "chatgpt-image-latest": {
-          "cost": {
-            "cacheRead": 1.25,
-            "cacheWrite": 0,
-            "input": 5,
-            "output": 10
-          },
-          "name": "chatgpt-image-latest",
-          "tiers": [],
-          "release": "2025-12-16"
-        },
         "gpt-4.1": {
           "cost": {
             "cacheRead": 0.5,
@@ -2151,19 +2086,19 @@ export const PRICE_BOOK = {
         },
         "gpt-5.6": {
           "cost": {
-            "cacheRead": 0.4,
-            "cacheWrite": 5,
-            "input": 4,
-            "output": 20
+            "cacheRead": 0.5,
+            "cacheWrite": 6.25,
+            "input": 5,
+            "output": 30
           },
           "name": "GPT-5.6",
           "tiers": [
             {
               "cost": {
-                "cacheRead": 0.8,
-                "cacheWrite": 10,
-                "input": 8,
-                "output": 30
+                "cacheRead": 1,
+                "cacheWrite": 12.5,
+                "input": 10,
+                "output": 45
               },
               "minContext": 272000
             }
@@ -2193,19 +2128,19 @@ export const PRICE_BOOK = {
         },
         "gpt-5.6-sol": {
           "cost": {
-            "cacheRead": 0.4,
-            "cacheWrite": 5,
-            "input": 4,
-            "output": 20
+            "cacheRead": 0.5,
+            "cacheWrite": 6.25,
+            "input": 5,
+            "output": 30
           },
           "name": "GPT-5.6 Sol",
           "tiers": [
             {
               "cost": {
-                "cacheRead": 0.8,
-                "cacheWrite": 10,
-                "input": 8,
-                "output": 30
+                "cacheRead": 1,
+                "cacheWrite": 12.5,
+                "input": 10,
+                "output": 45
               },
               "minContext": 272000
             }
@@ -2464,21 +2399,42 @@ export const PRICE_BOOK = {
           ],
           "release": "2026-11-24"
         },
-        "gpt-daybreak-blue-latest": {
+        "gpt-6.3-astra": {
           "cost": {
             "cacheRead": 0.4,
-            "cacheWrite": 5,
-            "input": 4,
-            "output": 20
+            "cacheWrite": 10,
+            "input": 8,
+            "output": 40
+          },
+          "name": "GPT-6.3 Astra",
+          "tiers": [
+            {
+              "cost": {
+                "cacheRead": 0.8,
+                "cacheWrite": 20,
+                "input": 16,
+                "output": 60
+              },
+              "minContext": 272000
+            }
+          ],
+          "release": "2026-12-11"
+        },
+        "gpt-daybreak-blue-latest": {
+          "cost": {
+            "cacheRead": 0.5,
+            "cacheWrite": 6.25,
+            "input": 5,
+            "output": 30
           },
           "name": "Daybreak Blue",
           "tiers": [
             {
               "cost": {
-                "cacheRead": 0.8,
-                "cacheWrite": 10,
-                "input": 8,
-                "output": 30
+                "cacheRead": 1,
+                "cacheWrite": 12.5,
+                "input": 10,
+                "output": 45
               },
               "minContext": 272000
             }
@@ -2495,17 +2451,6 @@ export const PRICE_BOOK = {
           "name": "Daybreak Red",
           "tiers": [],
           "release": "2026-08-07"
-        },
-        "gpt-image-1.5": {
-          "cost": {
-            "cacheRead": 1.25,
-            "cacheWrite": 0,
-            "input": 5,
-            "output": 10
-          },
-          "name": "gpt-image-1.5",
-          "tiers": [],
-          "release": "2025-11-25"
         },
         "o3": {
           "cost": {
@@ -2568,6 +2513,17 @@ export const PRICE_BOOK = {
       "name": "OpenCode Zen",
       "source": "OpenCode Zen list",
       "models": {
+        "amazon-ergo-1.0": {
+          "cost": {
+            "cacheRead": 0.033,
+            "cacheWrite": 1.375,
+            "input": 1.1,
+            "output": 3.3
+          },
+          "name": "Amazon Ergo 1.0",
+          "tiers": [],
+          "release": "2026-12-01"
+        },
         "beam-free": {
           "cost": {
             "cacheRead": 0,
@@ -2906,6 +2862,17 @@ export const PRICE_BOOK = {
           "tiers": [],
           "release": "2026-10-17"
         },
+        "deepseek-v4.1-flash-ultra-fast": {
+          "cost": {
+            "cacheRead": 0.024,
+            "cacheWrite": 0,
+            "input": 1.2,
+            "output": 4.8
+          },
+          "name": "DeepSeek V4.1 Flash Ultra Fast",
+          "tiers": [],
+          "release": "2026-12-07"
+        },
         "exo-free": {
           "cost": {
             "cacheRead": 0,
@@ -2938,6 +2905,17 @@ export const PRICE_BOOK = {
           "name": "Flint 40B Free",
           "tiers": [],
           "release": "2026-10-21"
+        },
+        "flint-v1.1-free": {
+          "cost": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "input": 0,
+            "output": 0
+          },
+          "name": "Flint 1.1 Free",
+          "tiers": [],
+          "release": "2026-12-02"
         },
         "gemini-3-flash": {
           "cost": {
@@ -3049,10 +3027,10 @@ export const PRICE_BOOK = {
         },
         "gemini-4-argon": {
           "cost": {
-            "cacheRead": 0.1,
+            "cacheRead": 0.2,
             "cacheWrite": 0,
-            "input": 2,
-            "output": 10
+            "input": 4,
+            "output": 20
           },
           "name": "Gemini 4 Argon",
           "tiers": [],
@@ -3060,10 +3038,10 @@ export const PRICE_BOOK = {
         },
         "gemini-4-carbon": {
           "cost": {
-            "cacheRead": 0.1,
+            "cacheRead": 0.2,
             "cacheWrite": 0,
-            "input": 2,
-            "output": 10
+            "input": 4,
+            "output": 20
           },
           "name": "Gemini 4 Carbon",
           "tiers": [],
@@ -3166,7 +3144,7 @@ export const PRICE_BOOK = {
           },
           "name": "GLM-5.2",
           "tiers": [],
-          "release": "2026-06-13"
+          "release": "2026-06-16"
         },
         "glm-5.3": {
           "cost": {
@@ -3597,6 +3575,27 @@ export const PRICE_BOOK = {
           ],
           "release": "2026-11-17"
         },
+        "gpt-6.3-astra": {
+          "cost": {
+            "cacheRead": 0.4,
+            "cacheWrite": 10,
+            "input": 8,
+            "output": 40
+          },
+          "name": "GPT-6.3 Astra",
+          "tiers": [
+            {
+              "cost": {
+                "cacheRead": 0.8,
+                "cacheWrite": 20,
+                "input": 16,
+                "output": 60
+              },
+              "minContext": 272000
+            }
+          ],
+          "release": "2026-12-11"
+        },
         "grok-4.5": {
           "cost": {
             "cacheRead": 0.3,
@@ -3792,17 +3791,6 @@ export const PRICE_BOOK = {
           "tiers": [],
           "release": "2026-04-20"
         },
-        "kimi-k2.7-code": {
-          "cost": {
-            "cacheRead": 0.19,
-            "cacheWrite": 0,
-            "input": 0.95,
-            "output": 4
-          },
-          "name": "Kimi K2.7 Code",
-          "tiers": [],
-          "release": "2026-06-12"
-        },
         "kimi-k3": {
           "cost": {
             "cacheRead": 0.3,
@@ -3845,7 +3833,7 @@ export const PRICE_BOOK = {
           },
           "name": "Ling 2.6 Flash Free",
           "tiers": [],
-          "release": "2026-04-21"
+          "release": "2026-04-28"
         },
         "ling-3.0-flash-fin-free": {
           "cost": {
@@ -3878,7 +3866,7 @@ export const PRICE_BOOK = {
           },
           "name": "Ling-3.0-tiny Free",
           "tiers": [],
-          "release": "2026-08-06"
+          "release": "2026-08-07"
         },
         "ling-3.1-flash-free": {
           "cost": {
@@ -4110,6 +4098,17 @@ export const PRICE_BOOK = {
           ],
           "release": "2026-11-09"
         },
+        "muse-ember-1.1-free": {
+          "cost": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "input": 0,
+            "output": 0
+          },
+          "name": "Muse Ember 1.1 Free",
+          "tiers": [],
+          "release": "2026-12-08"
+        },
         "muse-spark-1.2": {
           "cost": {
             "cacheRead": 0.15,
@@ -4297,6 +4296,17 @@ export const PRICE_BOOK = {
           "tiers": [],
           "release": "2026-08-03"
         },
+        "qwen3.8-omni-flash": {
+          "cost": {
+            "cacheRead": 0.014,
+            "cacheWrite": 0.113,
+            "input": 0.113,
+            "output": 0.382
+          },
+          "name": "Qwen3.8 Omni Flash",
+          "tiers": [],
+          "release": "2026-09-17"
+        },
         "qwen4-max-free": {
           "cost": {
             "cacheRead": 0,
@@ -4317,7 +4327,18 @@ export const PRICE_BOOK = {
           },
           "name": "Ring 2.6 1T Free",
           "tiers": [],
-          "release": "2026-05-08"
+          "release": "2026-05-14"
+        },
+        "seaglass-alpha-free": {
+          "cost": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "input": 0,
+            "output": 0
+          },
+          "name": "Seaglass Alpha Free",
+          "tiers": [],
+          "release": "2026-11-26"
         },
         "space-bunny-free": {
           "cost": {
@@ -4341,6 +4362,17 @@ export const PRICE_BOOK = {
           "tiers": [],
           "release": "2026-09-16"
         },
+        "subq-savant-1.4-free": {
+          "cost": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "input": 0,
+            "output": 0
+          },
+          "name": "SubQ Savant 1.4 Free",
+          "tiers": [],
+          "release": "2026-12-04"
+        },
         "tidepool-alpha-free": {
           "cost": {
             "cacheRead": 0,
@@ -4351,6 +4383,17 @@ export const PRICE_BOOK = {
           "name": "Tidepool Alpha Free",
           "tiers": [],
           "release": "2026-11-18"
+        },
+        "tinsel-alpha-free": {
+          "cost": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "input": 0,
+            "output": 0
+          },
+          "name": "Tinsel Alpha Free",
+          "tiers": [],
+          "release": "2026-12-04"
         },
         "trinity-large-preview-free": {
           "cost": {
@@ -4380,6 +4423,17 @@ export const PRICE_BOOK = {
       "name": "OpenCode Go",
       "source": "OpenCode Go card",
       "models": {
+        "beam-contributor": {
+          "cost": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "input": 0,
+            "output": 0
+          },
+          "name": "Beam Contributor",
+          "tiers": [],
+          "release": "2026-12-01"
+        },
         "beam-free": {
           "cost": {
             "cacheRead": 0,
@@ -4458,10 +4512,10 @@ export const PRICE_BOOK = {
         },
         "gemini-4-argon": {
           "cost": {
-            "cacheRead": 0.1,
+            "cacheRead": 0.2,
             "cacheWrite": 0,
-            "input": 2,
-            "output": 10
+            "input": 4,
+            "output": 20
           },
           "name": "Gemini 4 Argon",
           "tiers": [],
@@ -4487,7 +4541,7 @@ export const PRICE_BOOK = {
           },
           "name": "GLM-5.2",
           "tiers": [],
-          "release": "2026-06-13"
+          "release": "2026-06-16"
         },
         "glm-5.3": {
           "cost": {
@@ -4510,6 +4564,17 @@ export const PRICE_BOOK = {
           "name": "GLM-5.3-Flash",
           "tiers": [],
           "release": "2026-08-26"
+        },
+        "glm-5.4": {
+          "cost": {
+            "cacheRead": 0.26,
+            "cacheWrite": 0,
+            "input": 1.4,
+            "output": 4.4
+          },
+          "name": "GLM-5.4",
+          "tiers": [],
+          "release": "2026-12-03"
         },
         "gpt-5.6-luna": {
           "cost": {
@@ -4607,16 +4672,16 @@ export const PRICE_BOOK = {
           "tiers": [],
           "release": "2026-11-04"
         },
-        "hy4-flash-free": {
+        "hy4-flash": {
           "cost": {
-            "cacheRead": 0,
+            "cacheRead": 0.003,
             "cacheWrite": 0,
-            "input": 0,
-            "output": 0
+            "input": 0.07,
+            "output": 0.281
           },
-          "name": "Hy4 flash Free",
+          "name": "Hy4 flash",
           "tiers": [],
-          "release": "2026-11-16"
+          "release": "2026-11-30"
         },
         "hy4-preview": {
           "cost": {
@@ -4639,17 +4704,6 @@ export const PRICE_BOOK = {
           "name": "Iceman Contributor Free",
           "tiers": [],
           "release": "2026-10-24"
-        },
-        "kimi-k2.7-code": {
-          "cost": {
-            "cacheRead": 0.19,
-            "cacheWrite": 0,
-            "input": 0.95,
-            "output": 4
-          },
-          "name": "Kimi K2.7 Code",
-          "tiers": [],
-          "release": "2026-06-12"
         },
         "kimi-k3": {
           "cost": {
@@ -4815,6 +4869,28 @@ export const PRICE_BOOK = {
           "tiers": [],
           "release": "2026-10-19"
         },
+        "minimax-m4": {
+          "cost": {
+            "cacheRead": 0.05,
+            "cacheWrite": 0,
+            "input": 0.8,
+            "output": 3.1
+          },
+          "name": "MiniMax M4",
+          "tiers": [],
+          "release": "2026-12-03"
+        },
+        "muse-ember-1.1-free": {
+          "cost": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "input": 0,
+            "output": 0
+          },
+          "name": "Muse Ember 1.1 Free",
+          "tiers": [],
+          "release": "2026-12-09"
+        },
         "muse-spark-1.2-contributor": {
           "cost": {
             "cacheRead": 0.002,
@@ -4902,6 +4978,17 @@ export const PRICE_BOOK = {
           "tiers": [],
           "release": "2026-09-23"
         },
+        "step-5": {
+          "cost": {
+            "cacheRead": 0.1,
+            "cacheWrite": 0,
+            "input": 1,
+            "output": 2.7
+          },
+          "name": "Step 5",
+          "tiers": [],
+          "release": "2026-12-01"
+        },
         "step-5-preview": {
           "cost": {
             "cacheRead": 0.1,
@@ -4923,6 +5010,17 @@ export const PRICE_BOOK = {
           "name": "Step 5 Preview Free",
           "tiers": [],
           "release": "2026-09-16"
+        },
+        "subq-savant-1.4-free": {
+          "cost": {
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "input": 0,
+            "output": 0
+          },
+          "name": "SubQ Savant 1.4 Free",
+          "tiers": [],
+          "release": "2026-12-06"
         }
       }
     }
