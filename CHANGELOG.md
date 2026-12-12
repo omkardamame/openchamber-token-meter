@@ -2,6 +2,16 @@
 
 Every release of Token Meter, newest first; one line per change, grouped by area — what shipped in that tag.
 
+## [2.1.2] - 2026-12-12
+
+### Fixed
+
+- Refreshed the bundled models.dev price snapshot to 2026-12-11: 18 models added (incl. gpt-6.3-astra, glm-5.4, minimax-m4), 10 removed, 17 repriced (incl. gpt-5.6 input 4→5 / output 20→30 and gemini-2.5-pro input 1.25→0.75 / output 10→3.75) — cold starts and missed refreshes now price from current rates instead of a stale book.
+
+### Changed
+
+- Removed comments from hand-written sources and page styles; shipped behaviour is unchanged (service bundle byte-identical; panel/status bundles identical apart from minifier variable names).
+
 ## [2.1.1] - 2026-12-07
 
 ### Fixed
