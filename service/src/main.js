@@ -31,6 +31,7 @@ const STREAM_RETRY_MS = 2_000;
 const STREAM_REOPEN_MS = 300;
 const API_TIMEOUT_MS = 8_000;
 const HISTORY_RECONCILE_MS = 300_000;
+const HISTORY_GAP_COOLDOWN_MS = 5_000;
 const FIRST_LOAD_BUDGET_MS = 6_000;
 const HOT_MS = 30_000;
 const COLLECTOR_TTL_MS = 10 * 60_000;
@@ -71,6 +72,7 @@ export function createService({
   priceCooldownMs = 60_000,
 } = {}) {
   const collectors = new Map();
+  const modelCalibration = new Map();
   const state = { stream: 'idle', streamError: null, stopping: false, controller: null, since: Date.now() };
   const refreshPrices = autoRefreshPrices ?? priceBook === PRICE_BOOK;
   let activePriceBook = refreshPrices
@@ -100,7 +102,7 @@ export function createService({
   const WORKING_STATES = new Set(['streaming', 'tool', 'waiting-permission', 'waiting-question']);
   const working = (member) => Boolean(member.turnActive || WORKING_STATES.has(member.status));
   const makeCollector = (id) => {
-    const collector = createCollector(id);
+    const collector = createCollector(id, { modelCalibration });
     collector.seqEpoch = (++seqEpoch) * SEQ_STRIDE;
     const saved = recordings.get(id);
     collector.captureStartedAt = saved?.startedAt ?? null;
@@ -167,6 +169,17 @@ export function createService({
       throw error;
     }
     return answer.json();
+  };
+
+  const reconcileGap = (collector, now = Date.now()) => {
+    if (
+      !base ||
+      !upstreamIsLoopback ||
+      collector.loading ||
+      collector.historyAt === 0 ||
+      now - collector.historyTriedAt < HISTORY_GAP_COOLDOWN_MS
+    ) return;
+    void loadHistory(collector, apiGet, 0, { stepsOnly: true });
   };
 
   const authorized = (header) => {
@@ -530,6 +543,7 @@ export function createService({
 
   async function streamLoop() {
     let recycled = false;
+    let openedOnce = false;
     while (!state.stopping) {
       if (!base || !upstreamIsLoopback) {
         state.stream = 'off';
@@ -562,6 +576,12 @@ export function createService({
         if (!answer.body) throw new Error('event stream answered without a body');
         state.stream = 'open';
         state.streamError = null;
+        if (openedOnce) {
+          for (const collector of collectors.values()) {
+            if (collector.watched || working(collector)) reconcileGap(collector);
+          }
+        }
+        openedOnce = true;
         if (!recycled) void priceRefresher?.refresh();
         await consume(answer.body);
       } catch (error) {
@@ -684,6 +704,12 @@ export function createService({
         if (first) await run;
       } else if (first && collector.loading) {
         await collector.loading;
+      }
+      if (!mayLoad) {
+        const missingSteps = collector.totals.steps > collector.steps.length;
+        const recordedOut = collector.totals.output + collector.totals.reasoning;
+        const stepOut = collector.steps.reduce((sum, step) => sum + (step.tokens ?? 0), 0);
+        if (missingSteps || recordedOut > stepOut) reconcileGap(collector, now);
       }
       const tree = treeOf(collector);
       const snapshotAt = Date.now();

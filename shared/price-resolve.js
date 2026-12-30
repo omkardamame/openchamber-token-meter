@@ -31,6 +31,35 @@ function bareId(model) {
   return cut === -1 ? model : model.slice(cut + 1);
 }
 
+function lookupOverride(overrides, provider, priceProvider, model) {
+  if (!overrides) return null;
+  for (const key of [`${provider}/${model}`, `${priceProvider}/${model}`, model]) {
+    const override = usableOverride(overrides[key]);
+    if (override) return override;
+  }
+  const bare = bareId(model);
+  if (bare === model) return null;
+  const qualified = Object.keys(overrides).some((key) => key.includes('/') && key.endsWith(`/${bare}`));
+  if (qualified) return null;
+  return usableOverride(overrides[bare]);
+}
+
+function overrideCard(book, priceProvider, model, override) {
+  return {
+    checkedAt: book?.checkedAt ?? null,
+    match: 'override',
+    model,
+    name: model,
+    provider: priceProvider,
+    rates: { cacheRead: override.cacheRead, cacheWrite: override.cacheWrite, input: override.input, output: override.output },
+    release: null,
+    source: 'manual override',
+    tier: null,
+    timeHours: null,
+    timeTier: null,
+  };
+}
+
 const cardIndexCache = new WeakMap();
 const AMBIGUOUS = Symbol('ambiguous');
 
@@ -51,10 +80,10 @@ function indexCards(cards) {
 }
 
 export function resolvePrice(book, { provider, model, promptTokens = 0, at = Date.now(), overrides = null } = {}) {
-  if (!book?.providers || !provider || !model) return null;
-  const aliases = book.aliases ?? {};
+  if (!provider || !model) return null;
+  const aliases = book?.aliases ?? {};
   const priceProvider = aliases.providers?.[provider] ?? provider;
-  const cards = book.providers[priceProvider]?.models;
+  const cards = book?.providers?.[priceProvider]?.models;
   if (cards && cards[model]) return finish(book, priceProvider, model, cards[model], 'exact', promptTokens, at, overrides);
 
   if (cards) {
@@ -74,7 +103,11 @@ export function resolvePrice(book, { provider, model, promptTokens = 0, at = Dat
     const idx = indexCards(cards);
     const bare = bareId(model);
     const bareMatch = idx.byBare.get(bare);
-    if (bareMatch === AMBIGUOUS) return null;
+    if (bareMatch === AMBIGUOUS) {
+      const manual = lookupOverride(overrides, provider, priceProvider, model);
+      if (manual) return overrideCard(book, priceProvider, model, manual);
+      return null;
+    }
     if (bareMatch) {
       return finish(book, priceProvider, bareMatch, cards[bareMatch], 'bare', promptTokens, at, overrides);
     }
@@ -90,7 +123,7 @@ export function resolvePrice(book, { provider, model, promptTokens = 0, at = Dat
   if (priceProvider === 'commandcode') {
     for (const [prefix, lab] of Object.entries(LAB_PREFIX)) {
       if (!model.startsWith(prefix)) continue;
-      const labCards = book.providers[lab]?.models;
+      const labCards = book?.providers?.[lab]?.models;
       const target = labCards && (labCards[model] ? model : bareId(model));
       if (labCards?.[target]) {
         const resolved = finish(book, lab, target, labCards[target], 'lab', promptTokens, at, overrides);
@@ -99,6 +132,8 @@ export function resolvePrice(book, { provider, model, promptTokens = 0, at = Dat
       }
     }
   }
+  const manual = lookupOverride(overrides, provider, priceProvider, model);
+  if (manual) return overrideCard(book, priceProvider, model, manual);
   return null;
 }
 

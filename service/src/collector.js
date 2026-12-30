@@ -11,7 +11,7 @@ const LONG_MIN_POINTS = 61;
 const SERIES_INTERVAL_MS = 250;
 const LONG_BUCKET_MS = 1000;
 const LIVE_WINDOW_MS = 3_000;
-const DEFAULT_CHARS_PER_TOKEN = 0.28;
+const DEFAULT_CHARS_PER_TOKEN = 0.24;
 const TOOL_CHARS_MAX = 200;
 const SUBAGENT_RANK = { streaming: 0, tool: 1, 'waiting-permission': 2, 'waiting-question': 2 };
 const ROSTER_CAP = 200;
@@ -59,7 +59,7 @@ const emptyTotals = () => ({
   steps: 0,
 });
 
-export function createCollector(id) {
+export function createCollector(id, options = {}) {
   return {
     id,
     parentId: null,
@@ -85,6 +85,9 @@ export function createCollector(id) {
     seriesWide: [],
     chars: [],
     charsPerToken: DEFAULT_CHARS_PER_TOKEN,
+    calibrated: false,
+    calibrationKey: null,
+    modelCalibration: options.modelCalibration ?? null,
     stream: null,
     deltaParts: new Set(),
     turnActive: false,
@@ -206,12 +209,39 @@ function sameShape(tokens) {
   };
 }
 
-function calibrate(collector, chars, tokens, allowOverOne = false) {
-  if (!chars || !tokens) return;
+function calibrationKey(collector) {
+  return collector.provider && collector.model ? `${collector.provider}|${collector.model}` : null;
+}
+
+function syncModelCalibration(collector) {
+  const key = calibrationKey(collector);
+  if (key === collector.calibrationKey) return;
+  collector.calibrationKey = key;
+  if (key && collector.modelCalibration?.has(key)) {
+    collector.charsPerToken = collector.modelCalibration.get(key);
+    collector.calibrated = true;
+  } else {
+    collector.charsPerToken = DEFAULT_CHARS_PER_TOKEN;
+    collector.calibrated = false;
+  }
+}
+
+function calibrate(collector, chars, tokens, { direct = false, hiddenReasoning = false } = {}) {
+  if (!chars || !tokens || hiddenReasoning) return;
+  if (tokens < 40 || chars < 120) return;
   const ratio = tokens / chars;
   if (!Number.isFinite(ratio) || ratio <= 0) return;
-  const clamped = Math.min(allowOverOne ? 6 : 1, Math.max(0.02, ratio));
-  collector.charsPerToken = collector.charsPerToken * 0.7 + clamped * 0.3;
+  const clamped = Math.min(0.55, Math.max(0.10, ratio));
+  if (!collector.calibrated || direct) {
+    collector.charsPerToken = clamped;
+    collector.calibrated = true;
+  } else {
+    collector.charsPerToken = collector.charsPerToken * 0.65 + clamped * 0.35;
+  }
+  if (collector.modelCalibration) {
+    const key = calibrationKey(collector);
+    if (key) collector.modelCalibration.set(key, collector.charsPerToken);
+  }
 }
 
 function raisedTotals(current, shape, cost = null, steps = null) {
@@ -235,6 +265,7 @@ export function applyRecord(collector, record) {
   if (typeof record.title === 'string' && record.title) collector.title = record.title;
   if (typeof record.model?.id === 'string') collector.model = record.model.id;
   if (typeof record.model?.providerID === 'string') collector.provider = record.model.providerID;
+  syncModelCalibration(collector);
   const busy = record.time?.busy;
   const idle = record.time?.idle;
   const working = Boolean(busy && (!idle || busy > idle));
@@ -339,7 +370,6 @@ export async function loadHistory(collector, apiGet, deadline = 0, { stepsOnly =
     const steps = [];
     let calibChars = 0;
     let calibTokens = 0;
-    let hasReportedReasoning = false;
     let histEstReasoning = 0;
     for (const message of messages) {
       if (message?.type !== 'assistant' || !message.tokens) continue;
@@ -359,10 +389,9 @@ export async function loadHistory(collector, apiGet, deadline = 0, { stepsOnly =
       histEstReasoning += estReasoning;
       const step = stepFromMessage(message, estReasoning);
       if (step) steps.push(step);
-      if (split.total > 0) {
+      if (split.total > 0 && !(shape.reasoning > 0 && split.reasoning === 0)) {
         calibChars += split.total;
         calibTokens += shape.output + shape.reasoning;
-        if (shape.reasoning > 0) hasReportedReasoning = true;
       }
     }
     collector.knownSteps = Math.max(collector.knownSteps, totals.steps);
@@ -381,13 +410,14 @@ export async function loadHistory(collector, apiGet, deadline = 0, { stepsOnly =
     }
     steps.sort((a, b) => a.at - b.at);
     collector.steps = steps.slice(-MAX_STEPS);
-    collector.model = steps.at(-1)?.model ?? collector.model;
-    collector.provider = steps.at(-1)?.provider ?? collector.provider;
+    collector.model = collector.stream?.model ?? steps.at(-1)?.model ?? collector.model;
+    collector.provider = collector.stream?.provider ?? steps.at(-1)?.provider ?? collector.provider;
+    syncModelCalibration(collector);
     collector.stepsSeq += 1;
     collector.lastStep = [...collector.steps].reverse().find((step) => step.tps) ?? null;
     collector.lastTtftMs = [...collector.steps].reverse().find((step) => step.ttftMs > 0)?.ttftMs ?? null;
     collector.estimatedReasoning = Math.max(collector.estimatedReasoning, histEstReasoning + unseenEst);
-    if (calibTokens > 0 && calibChars > 0) calibrate(collector, calibChars, calibTokens, hasReportedReasoning);
+    if (calibTokens > 0 && calibChars > 0) calibrate(collector, calibChars, calibTokens, { direct: calibTokens >= 200 });
     collector.historyPartial = !complete;
     collector.historyCut = cutByDeadline;
     collector.historyAt = Date.now();
@@ -485,6 +515,7 @@ export function applyEvent(collector, event) {
       collector.pendingTools = 0;
       if (typeof data.model?.id === 'string') collector.model = data.model.id;
       if (typeof data.model?.providerID === 'string') collector.provider = data.model.providerID;
+      syncModelCalibration(collector);
       collector.stream = {
         started: typeof data.started === 'number' ? data.started : at,
         startedAt: at,
@@ -564,7 +595,7 @@ export function applyEvent(collector, event) {
           collector.estimatedReasoning += estReasoning;
         }
         if (stream?.chars > 0 && !(stream.hadTool && stream.toolCharsRaw === 0)) {
-          calibrate(collector, stream.chars, output, tokens.reasoning > 0);
+          calibrate(collector, stream.chars, output, { hiddenReasoning: tokens.reasoning > 0 && stream.reasoningChars === 0 });
         }
         collector.lastStep = step;
         if (step.ttftMs > 0) collector.lastTtftMs = step.ttftMs;
@@ -588,7 +619,12 @@ export function applyEvent(collector, event) {
 
 function memberRate(collector, now) {
   if (collector.status !== 'streaming') return 0;
-  return (charsInWindow(collector, now) / (LIVE_WINDOW_MS / 1000)) * collector.charsPerToken;
+  const firstAt = collector.stream?.firstOutputAt;
+  const elapsed =
+    typeof firstAt === 'number' && now >= firstAt && now - firstAt < LIVE_WINDOW_MS
+      ? Math.min(LIVE_WINDOW_MS, Math.max(1000, now - firstAt))
+      : LIVE_WINDOW_MS;
+  return (charsInWindow(collector, now) / (elapsed / 1000)) * collector.charsPerToken;
 }
 
 function addWideBucket(collector, now, value) {
@@ -720,9 +756,8 @@ export function snapshot(collector, now = Date.now(), tree = [collector], priceB
       totals.reasoning += member.totals.reasoning;
     } else {
       const est = Math.min(member.totals.output, member.estimatedReasoning ?? 0);
-      const liveEst = member.stream?.reasoningChars > 0 ? Math.round(member.stream.reasoningChars * member.charsPerToken) : 0;
       totals.output += Math.max(0, member.totals.output - est);
-      totals.reasoning += est + liveEst;
+      totals.reasoning += est;
     }
     totals.cacheRead += member.totals.cacheRead;
     totals.cacheWrite += member.totals.cacheWrite;

@@ -215,7 +215,7 @@ emit(
 const afterStep = snapshot(live, at + 2600);
 check('settled step adds measured tokens', afterStep.totals.output === 300 && afterStep.totals.reasoning === 100, `${afterStep.totals.output}/${afterStep.totals.reasoning}`);
 check('settled step is a chart point', afterStep.steps.length === 1 && afterStep.steps[0].tps === 183.5, `${afterStep.steps[0]?.tps} tok/s over ${afterStep.steps[0]?.ms} ms`);
-check('calibration follows the real step', live.charsPerToken > 0.3 && live.charsPerToken < 0.45, live.charsPerToken.toFixed(3));
+check('hidden reasoning skips calibration', live.charsPerToken === 0.24 && !live.calibrated, live.charsPerToken.toFixed(3));
 emit('session.usage.updated', { cost: 0.12, tokens: { input: 900, output: 400, reasoning: 100, cache: { read: 12_000, write: 40 } } }, 2500);
 const afterUsage = snapshot(live, at + 2700);
 check('usage event overrides totals', afterUsage.totals.output === 400 && afterUsage.totals.source === 'usage', `${afterUsage.totals.output}`);
@@ -1405,7 +1405,75 @@ emitHot(
   { assistantMessageID: 'msg_hot', finish: 'stop', cost: 0, tokens: { input: 0, output: 800, reasoning: 200, cache: { read: 0, write: 0 } } },
   1_000,
 );
-check('calibration allows many tokens per visible character', hotTokens.charsPerToken > 1, `${hotTokens.charsPerToken.toFixed(2)} tokens per char`);
+check('calibration clamps high ratios', hotTokens.charsPerToken === 0.55, `${hotTokens.charsPerToken.toFixed(2)} tokens per char`);
+
+const calibrationStep = (collector, id, chars, tokens, at) => {
+  applyEvent(collector, { type: 'session.execution.started', created: at, data: { sessionID: collector.id, started: at } });
+  applyEvent(collector, { type: 'session.step.started', created: at, data: { sessionID: collector.id, assistantMessageID: id, started: at } });
+  applyEvent(collector, { type: 'session.text.ended', created: at + 50, data: { sessionID: collector.id, assistantMessageID: id, ordinal: 0, text: 'x'.repeat(chars) } });
+  applyEvent(collector, { type: 'session.step.ended', created: at + 100, data: { sessionID: collector.id, assistantMessageID: id, tokens } });
+};
+const freshCalibration = createCollector('ses_calibration_fresh');
+check('a fresh collector uses the 0.24 default', freshCalibration.charsPerToken === 0.24 && !freshCalibration.calibrated && freshCalibration.calibrationKey === null && freshCalibration.modelCalibration === null);
+const firstCalibration = createCollector('ses_calibration_first');
+calibrationStep(firstCalibration, 'msg_cal_1', 200, { input: 0, output: 100, reasoning: 0, cache: { read: 0, write: 0 } }, 1_000_000);
+check('the first normal text step directly measures the ratio', firstCalibration.charsPerToken === 0.5 && firstCalibration.calibrated, `${firstCalibration.charsPerToken}`);
+calibrationStep(firstCalibration, 'msg_cal_2', 200, { input: 0, output: 80, reasoning: 0, cache: { read: 0, write: 0 } }, 1_000_200);
+check('the second normal text step applies the 65/35 blend', Math.abs(firstCalibration.charsPerToken - 0.465) < 1e-9, `${firstCalibration.charsPerToken}`);
+const tinyTokens = createCollector('ses_calibration_tiny_tokens');
+calibrationStep(tinyTokens, 'msg_tiny_tokens', 200, { input: 0, output: 39, reasoning: 0, cache: { read: 0, write: 0 } }, 1_001_000);
+const tinyChars = createCollector('ses_calibration_tiny_chars');
+calibrationStep(tinyChars, 'msg_tiny_chars', 119, { input: 0, output: 100, reasoning: 0, cache: { read: 0, write: 0 } }, 1_001_000);
+check('tiny steps skip calibration', tinyTokens.charsPerToken === 0.24 && !tinyTokens.calibrated && tinyChars.charsPerToken === 0.24 && !tinyChars.calibrated);
+const hiddenCalibration = createCollector('ses_calibration_hidden');
+calibrationStep(hiddenCalibration, 'msg_cal_hidden', 200, { input: 0, output: 100, reasoning: 100, cache: { read: 0, write: 0 } }, 1_002_000);
+check('hidden reasoning skips calibration', hiddenCalibration.charsPerToken === 0.24 && !hiddenCalibration.calibrated);
+const lowCalibration = createCollector('ses_calibration_low');
+calibrationStep(lowCalibration, 'msg_cal_low', 1000, { input: 0, output: 40, reasoning: 0, cache: { read: 0, write: 0 } }, 1_003_000);
+check('calibration clamps low ratios', lowCalibration.charsPerToken === 0.1, `${lowCalibration.charsPerToken}`);
+const historyCalibration = createCollector('ses_calibration_history');
+historyCalibration.charsPerToken = 0.4;
+historyCalibration.calibrated = true;
+await loadHistory(historyCalibration, async () => ({
+  data: [
+    {
+      id: 'msg_cal_hist_normal',
+      type: 'assistant',
+      time: { created: 1, streamed: 2 },
+      tokens: { input: 0, output: 200, reasoning: 0, cache: { read: 0, write: 0 } },
+      content: [{ type: 'text', text: 'x'.repeat(400) }],
+    },
+    {
+      id: 'msg_cal_hist_hidden',
+      type: 'assistant',
+      time: { created: 3, streamed: 4 },
+      tokens: { input: 0, output: 100, reasoning: 100, cache: { read: 0, write: 0 } },
+      content: [{ type: 'text', text: 'y'.repeat(1000) }],
+    },
+  ],
+  cursor: { next: null },
+}));
+check('history calibration is direct and excludes hidden reasoning', historyCalibration.charsPerToken === 0.5 && historyCalibration.calibrated, `${historyCalibration.charsPerToken}`);
+const rampRun = createCollector('ses_ramp_test');
+const rampAt = 2_000_000;
+applyEvent(rampRun, { type: 'session.execution.started', created: rampAt, data: { sessionID: rampRun.id, started: rampAt } });
+applyEvent(rampRun, { type: 'session.step.started', created: rampAt, data: { sessionID: rampRun.id, assistantMessageID: 'msg_ramp', started: rampAt } });
+applyEvent(rampRun, { type: 'session.text.delta', created: rampAt + 100, data: { sessionID: rampRun.id, assistantMessageID: 'msg_ramp', ordinal: 0, delta: 'x'.repeat(1000) } });
+const rampRate = tick(rampRun, rampAt + 500);
+check('the live rate uses the initial ramp-up elapsed time', rampRun.stream.firstOutputAt === rampAt + 100 && Math.abs(rampRate - 240) < 1e-9, `${rampRate}`);
+const sharedCalibration = new Map();
+const mapA = createCollector('ses_map_a', { modelCalibration: sharedCalibration });
+const mapB = createCollector('ses_map_b', { modelCalibration: sharedCalibration });
+applyRecord(mapA, { model: { id: 'map-model', providerID: 'map-provider' } });
+calibrationStep(mapA, 'msg_map_a', 200, { input: 0, output: 100, reasoning: 0, cache: { read: 0, write: 0 } }, 3_000_000);
+check('calibration is stored per model', sharedCalibration.get('map-provider|map-model') === 0.5, JSON.stringify([...sharedCalibration]));
+applyRecord(mapB, { model: { id: 'map-model', providerID: 'map-provider' } });
+check('a second collector reuses the shared model calibration', mapB.charsPerToken === 0.5 && mapB.calibrated, `${mapB.charsPerToken}/${mapB.calibrated}`);
+applyRecord(mapA, { model: { id: 'other-model', providerID: 'map-provider' } });
+check('changing model resets to the default', mapA.charsPerToken === 0.24 && !mapA.calibrated, `${mapA.charsPerToken}/${mapA.calibrated}`);
+calibrationStep(mapA, 'msg_map_other', 200, { input: 0, output: 80, reasoning: 0, cache: { read: 0, write: 0 } }, 3_000_200);
+applyRecord(mapA, { model: { id: 'map-model', providerID: 'map-provider' } });
+check('changing back re-seeds the shared model calibration', mapA.charsPerToken === 0.5 && mapA.calibrated && sharedCalibration.get('map-provider|other-model') === 0.4, JSON.stringify([...sharedCalibration]));
 
 const toolRun = createCollector('ses_tool_test');
 const toolAt = Date.now();
@@ -1577,8 +1645,16 @@ const emitReason = (type, data, offset = 0) =>
 emitReason('session.execution.started', {});
 emitReason('session.step.started', { assistantMessageID: 'msg_r', started: reasonAt });
 emitReason('session.reasoning.delta', { assistantMessageID: 'msg_r', ordinal: 0, delta: 'z'.repeat(2000) }, 100);
-const liveReason = snapshot(reasonLive, reasonAt + 150).totals.reasoning;
-check('streamed reasoning shows up live before the step ends', liveReason > 0, `${liveReason} reasoning tokens`);
+const liveReasonSnapshot = snapshot(reasonLive, reasonAt + 150);
+const liveReason = liveReasonSnapshot.totals.reasoning;
+check(
+  'streamed reasoning stays out of measured totals before the step ends',
+  liveReason === 0 &&
+    liveReasonSnapshot.totals.output === 0 &&
+    liveReasonSnapshot.totals.generated === 0 &&
+    liveReasonSnapshot.totals.consumed === 0,
+  `${liveReason} reasoning, ${liveReasonSnapshot.totals.generated} generated, ${liveReasonSnapshot.totals.consumed} consumed`,
+);
 emitReason('session.text.delta', { assistantMessageID: 'msg_r', ordinal: 1, delta: 'x'.repeat(500) }, 300);
 emitReason(
   'session.step.ended',
@@ -2150,6 +2226,158 @@ check(
 treeService.stop();
 
 service.stop();
+{
+  const { createService: createGapService } = await import('../service/src/main.js');
+  const missingId = 'ses_gap_missing';
+  const outputId = 'ses_gap_output';
+  const gapStreams = [];
+  const gapReads = new Map([[missingId, 0], [outputId, 0]]);
+  const gapMessage = (id, missing) => {
+    const valid = {
+      id: `msg_${id}_history`,
+      type: 'assistant',
+      time: { created: 1, streamed: 2 },
+      tokens: { input: 10, output: 20, reasoning: 0, cache: { read: 0, write: 0 } },
+      content: [{ type: 'text', text: 'x'.repeat(200) }],
+      model: { id: 'history-model', providerID: 'history-provider' },
+    };
+    if (!missing) return [valid];
+    return [
+      valid,
+      {
+        id: `msg_${id}_missing`,
+        type: 'assistant',
+        time: {},
+        tokens: { input: 1, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        content: [],
+      },
+    ];
+  };
+  const gapService = createGapService({
+    base: 'http://127.0.0.1:9',
+    token,
+    port: 0,
+    priceBook: null,
+    autoRefreshPrices: false,
+    dataDir: null,
+    fetchImpl: async (url) => {
+      const target = new URL(url);
+      if (target.pathname === '/api/event') {
+        const body = new ReadableStream({
+          start(controller) {
+            gapStreams.push(controller);
+          },
+        });
+        return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      }
+      if (target.pathname === '/api/session') return Response.json({ data: [] });
+      const message = target.pathname.match(/^\/api\/session\/([^/]+)\/message$/);
+      if (message) {
+        if (target.searchParams.get('type') === 'user') return Response.json({ data: [] });
+        const id = decodeURIComponent(message[1]);
+        gapReads.set(id, (gapReads.get(id) ?? 0) + 1);
+        if (gapReads.get(id) > 1) await new Promise((resolve) => setTimeout(resolve, 250));
+        return Response.json({ data: gapMessage(id, id === missingId), cursor: { next: null } });
+      }
+      const one = target.pathname.match(/^\/api\/session\/([^/]+)$/);
+      if (one) {
+        const id = decodeURIComponent(one[1]);
+        return Response.json({ data: { id, parentID: null, time: {} } });
+      }
+      return Response.json({ data: [] });
+    },
+  });
+  let gapPort = 0;
+  const gapGet = async (id) => {
+    const answer = await fetch(`http://127.0.0.1:${gapPort}/state?session=${id}`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    return answer.json();
+  };
+  const gapPush = (id, type, data, at) => {
+    const controller = gapStreams.at(-1);
+    if (!controller) throw new Error('event stream is not open');
+    controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type, created: at, data: { sessionID: id, ...data } })}\n\n`));
+  };
+  const gapWait = async (predicate) => {
+    const end = Date.now() + 6000;
+    while (!(await predicate())) {
+      if (Date.now() > end) throw new Error('gap fixture did not become ready');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
+  const wireOutput = (body) => body.steps.reduce((sum, step) => sum + (step.tokens ?? 0), 0);
+  try {
+    const gapServer = gapService.start();
+    await new Promise((resolve) => gapServer.once('listening', resolve));
+    gapPort = gapServer.address().port;
+    await gapWait(() => gapStreams.length >= 1);
+    const initialMissing = await gapGet(missingId);
+    const initialOutput = await gapGet(outputId);
+    check(
+      'the gap fixture separates missing steps from output mismatches',
+      initialMissing.totals.steps > initialMissing.steps.length &&
+        initialMissing.totals.output + initialMissing.totals.reasoning === wireOutput(initialMissing) &&
+        initialOutput.totals.steps === initialOutput.steps.length &&
+        initialOutput.totals.output + initialOutput.totals.reasoning === wireOutput(initialOutput),
+      JSON.stringify({ missing: [initialMissing.totals.steps, initialMissing.steps.length], output: [initialOutput.totals.output, wireOutput(initialOutput)] }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 5100));
+    const gapAt = Date.now();
+    for (const id of [missingId, outputId]) {
+      gapPush(id, 'session.execution.started', { started: gapAt }, gapAt);
+      gapPush(id, 'session.step.started', { assistantMessageID: `msg_${id}_live`, started: gapAt, model: { id: 'live-model', providerID: 'live-provider' } }, gapAt);
+      gapPush(id, 'session.text.delta', { assistantMessageID: `msg_${id}_live`, ordinal: 0, delta: 'y'.repeat(200) }, gapAt + 10);
+    }
+    gapPush(outputId, 'session.usage.updated', { tokens: { input: 10, output: 100, reasoning: 0, cache: { read: 0, write: 0 } } }, gapAt + 20);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    gapStreams[0].close();
+    await gapWait(() => gapStreams.length >= 2 && gapReads.get(missingId) >= 2 && gapReads.get(outputId) >= 2);
+    const reconnectOutput = await gapGet(outputId);
+    check(
+      'SSE reconnect reconciles watched active collectors in the background',
+      reconnectOutput.stream.state === 'open' && reconnectOutput.status === 'streaming' && gapReads.get(missingId) >= 2 && gapReads.get(outputId) >= 2,
+      JSON.stringify({ streams: gapStreams.length, reads: [...gapReads] }),
+    );
+    await gapWait(async () => {
+      const missing = await gapGet(missingId);
+      const output = await gapGet(outputId);
+      return !missing.loading && !output.loading;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5100));
+    const missingBefore = gapReads.get(missingId);
+    const outputBefore = gapReads.get(outputId);
+    const stateMissing = await gapGet(missingId);
+    const stateOutput = await gapGet(outputId);
+    check(
+      'state missing-step and output gaps reconcile without blocking and preserve live state',
+      stateMissing.loading === true &&
+        stateOutput.loading === true &&
+        gapReads.get(missingId) === missingBefore + 1 &&
+        gapReads.get(outputId) === outputBefore + 1 &&
+        stateMissing.totals.steps > stateMissing.steps.length &&
+        stateOutput.totals.output + stateOutput.totals.reasoning > wireOutput(stateOutput) &&
+        stateOutput.status === 'streaming' &&
+        stateOutput.stream.state === 'open',
+      JSON.stringify({ missing: [stateMissing.loading, stateMissing.totals.steps, stateMissing.steps.length], output: [stateOutput.loading, stateOutput.status, stateOutput.totals.output, wireOutput(stateOutput)] }),
+    );
+    await gapWait(async () => !(await gapGet(outputId)).loading);
+    const preservedOutput = await gapGet(outputId);
+    check(
+      'gap reconciliation preserves the active live stream',
+      preservedOutput.status === 'streaming' && preservedOutput.stream.state === 'open' && preservedOutput.totals.output === 100,
+      JSON.stringify({ status: preservedOutput.status, stream: preservedOutput.stream.state, output: preservedOutput.totals.output }),
+    );
+  } finally {
+    const current = gapStreams.at(-1);
+    if (current) {
+      try {
+        current.close();
+      } catch {}
+    }
+    await gapService.stop();
+  }
+}
 const passed = results.filter((result) => result.ok).length;
 console.log(`\n${passed}/${results.length} checks passed`);
 process.exit(process.exitCode ?? 0);

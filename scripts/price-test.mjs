@@ -104,7 +104,36 @@ check('PR-33 DeepSeek holiday stays off-peak', same(rates(holiday), [0.15, 0.6, 
 const labOverride = resolve('commandcode', 'claude-fable-5-2', { overrides: { 'anthropic/claude-fable-5-2': { cacheRead: 0.2, cacheWrite: 9, input: 7, output: 35 } } });
 check('PR-34 override beats the lab fallback', labOverride?.provider === 'anthropic' && labOverride.match === 'override' && labOverride.rates.input === 7);
 
-check('PR-35 override without a card is null', resolve('anthropic', 'no-such-model', { overrides: { 'anthropic/no-such-model': { cacheRead: 0, cacheWrite: 0, input: 1, output: 2 } } }) === null);
+const customRates = { cacheRead: 0.1, cacheWrite: 0.2, input: 3, output: 7 };
+const custom = resolve('odin', 'NemoChonk Nano', { overrides: { 'odin/NemoChonk Nano': customRates } });
+check(
+  'PR-35 a custom model uses a manual override without a card',
+  custom?.match === 'override' && custom.source === 'manual override' && custom.provider === 'odin' && custom.name === 'NemoChonk Nano' && same(rates(custom), [3, 7, 0.1, 0.2]),
+  JSON.stringify(custom),
+);
+
+const aliasedCustom = resolve('claude-agent', 'local/NemoChonk Nano', { overrides: { 'anthropic/local/NemoChonk Nano': customRates } });
+check(
+  'PR-38 an aliased provider override resolves a custom model',
+  aliasedCustom?.match === 'override' && aliasedCustom.provider === 'anthropic' && same(rates(aliasedCustom), [3, 7, 0.1, 0.2]),
+  JSON.stringify(aliasedCustom),
+);
+
+const bareCustom = resolve('odin', 'local/NemoChonk Nano', { overrides: { 'NemoChonk Nano': customRates } });
+check(
+  'PR-39 an unambiguous bare override resolves a custom model',
+  bareCustom?.match === 'override' && bareCustom.model === 'local/NemoChonk Nano' && same(rates(bareCustom), [3, 7, 0.1, 0.2]),
+  JSON.stringify(bareCustom),
+);
+
+check(
+  'PR-40 incomplete or missing custom overrides stay unpriced',
+  resolve('odin', 'NemoChonk Nano', { overrides: { 'odin/NemoChonk Nano': { input: 1, output: 2 } } }) === null &&
+    resolve('odin', 'NemoChonk Nano') === null,
+);
+
+const ambiguousCustom = resolve('anthropic', 'local/shared', { overrides: { shared: customRates, 'other/shared': customRates } });
+check('PR-41 an ambiguous bare override does not match blindly', ambiguousCustom === null, JSON.stringify(ambiguousCustom));
 
 const { PRICE_BOOK } = await import('../shared/price-book.js');
 const { timeTariff } = await import('../shared/pricing.js');
