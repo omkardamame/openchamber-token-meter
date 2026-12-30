@@ -2,6 +2,17 @@
 
 Every release of Token Meter, newest first; one line per change, grouped by area — what shipped in that tag.
 
+## [2.1.3] - 2026-12-30
+
+### Fixed
+
+- Calibrated live `t/s` accurately: lowered the default tokens/char estimate from `0.28` to `0.24`, shared per-model calibration across sessions (resetting on model change), skipped tiny steps and hidden reasoning, clamped calibration to `[0.10, 0.55]`, seeded directly on the first sample or bulk history (`>=200` tokens) before applying EMA (`0.65/0.35`), and used a `1–3 s` ramp-up denominator in `memberRate()`.
+- Used the EMA-smoothed `liveTop` peak for both the red reference line and footer readout so the panel never displays two contradictory `live peak` numbers.
+- Backfilled missed steps via non-blocking `stepsOnly` history reconciliation on SSE reconnects and `/state` step/output gaps (5 s cooldown), preventing stuck `no finished step yet` states while keeping active live streams intact.
+- Removed in-flight `liveEst` reasoning from `snapshot()` so measured `totals` reflect only recorded/finished usage (splitting `output` via `estimatedReasoning` only when `reasoning_tokens` is omitted).
+- Applied manual price overrides to custom and local models absent from `book.providers` (checking `${provider}/${model}`, `${priceProvider}/${model}`, exact `model`, and unambiguous bare model IDs).
+- Passed `current.subagents?.count ?? 0` into `paintSubsDetail()` on both the subagent toggle click and roster row toggle handlers so partial rosters keep showing the full tree count.
+
 ## [2.1.2] - 2026-12-12
 
 ### Fixed
