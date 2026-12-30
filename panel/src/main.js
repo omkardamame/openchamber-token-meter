@@ -853,7 +853,6 @@ function drawLive(data) {
   ui.axisTo.textContent = 'now';
   ui.axisTo.removeAttribute('title');
   const visible = series.filter((point) => point.t >= from && point.t <= now);
-  const peakValue = visible.reduce((max, point) => Math.max(max, point.v), 0);
   const rates = data.rates ?? {};
   rates.avg = Number(rates.avg) || 0;
   rates.peak = Number(rates.peak) || 0;
@@ -1017,8 +1016,8 @@ function drawLive(data) {
   } else {
     ui.peak.textContent = hovered
       ? `${Math.round(hovered.value)} t/s · ${Math.max(0, Math.round((now - hovered.at) / 1_000))} s ago`
-      : peakValue > 0
-        ? `live peak ${compact(peakValue)} t/s`
+      : liveTop > 0
+        ? `live peak ${compact(liveTop)} t/s`
         : '';
   }
   if (nodes.scroll) {
@@ -1301,7 +1300,7 @@ function paintSubsDetail(members, total = 0) {
       stepFilter = stepFilter === item.id ? null : item.id;
       subsDetailKey = '';
       if (current) {
-        paintSubsDetail(current.subagents?.members ?? []);
+        paintSubsDetail(current.subagents?.members ?? [], current.subagents?.count ?? 0);
         drawSteps(current);
       }
     };
@@ -1699,7 +1698,7 @@ host.onReady((ctx) => {
       subsDetailOpen = !subsDetailOpen;
       subsDetailKey = '';
       subsDetailUntil = performance.now() + zoomResetMs();
-      if (current) paintSubsDetail(current.subagents?.members ?? []);
+      if (current) paintSubsDetail(current.subagents?.members ?? [], current.subagents?.count ?? 0);
       if (subsDetailOpen) openSubsDetail();
       else closeSubsDetail();
     });

@@ -1028,6 +1028,22 @@ try {
   const idle = await panel.read();
   check('panel keeps the live caption uncluttered', idle.liveCaption === 'live', JSON.stringify(idle.liveCaption));
   check('panel removes the first-token sentence but retains TTFT in the grid', !/first token took/.test(idle.text) && idle.values.includes('6.5 s'), idle.text.slice(0, 130));
+  const singleSpikeAt = Date.now();
+  await panel.set(state({
+    generatedAt: singleSpikeAt,
+    rates: { avg: 0, peak: 0 },
+    series: { t0: singleSpikeAt - 4000, step: 1000, v: [100, 100, 100, 300] },
+  }));
+  const singleSpikeUi = await panel.read();
+  const singleSpikeReference = singleSpikeUi.labels.find((label) => /^live peak \d+ t\/s/.test(label));
+  const singleSpikeFooterValue = singleSpikeUi.peakText?.match(/^live peak (\d+) t\/s$/)?.[1];
+  const singleSpikeReferenceValue = singleSpikeReference?.match(/^live peak (\d+) t\/s/)?.[1];
+  check(
+    'panel uses the EMA-smoothed peak in both live peak readouts',
+    singleSpikeFooterValue === '160' && singleSpikeReferenceValue === singleSpikeFooterValue,
+    `${singleSpikeUi.peakText} / ${singleSpikeReference ?? 'missing'}`,
+  );
+  await panel.set(state());
   await panel.set(
     state({ status: 'streaming', generatedAt: Date.now(), series: { t0: Date.now() - 2000, step: 250, v: [40, 60] } }),
   );
@@ -2356,6 +2372,41 @@ try {
       /peak 340 t\/s/.test(subsOpen.subsDetailText ?? '') &&
       /ago/.test(subsOpen.subsDetailText ?? ''),
     `${subsOpen.subsDetailShown} ${String(subsOpen.subsDetailText).slice(0, 200)}`,
+  );
+  await panel.click('.subs-toggle');
+  await panel.wait(400);
+
+  const treeCountState = state({
+    subagents: {
+      active: [],
+      count: 4,
+      loading: 0,
+      members: [
+        { id: 'ses_count_a', title: 'count a', status: 'idle', steps: 1, lastAt: Date.now() - 1000, consumed: 100, cost: 0, avgTps: 10, peakTps: 20 },
+        { id: 'ses_count_b', title: 'count b', status: 'idle', steps: 1, lastAt: Date.now() - 1000, consumed: 100, cost: 0, avgTps: 10, peakTps: 20 },
+      ],
+      partial: 0,
+      running: 0,
+      streaming: 0,
+      tool: 0,
+    },
+  });
+  await panel.set(treeCountState);
+  await panel.click('.subs-toggle');
+  await panel.wait(400);
+  const treeCountOpen = await panel.read();
+  check(
+    'panel opens a partial roster with the full tree count',
+    /4 in this tree/.test(treeCountOpen.subsDetailText ?? ''),
+    String(treeCountOpen.subsDetailText).slice(0, 80),
+  );
+  await panel.click('.sub-detail');
+  await panel.wait(300);
+  const treeCountRow = await panel.read();
+  check(
+    'panel keeps the full tree count after a roster row is clicked',
+    /4 in this tree/.test(treeCountRow.subsDetailText ?? ''),
+    String(treeCountRow.subsDetailText).slice(0, 80),
   );
   await panel.click('.subs-toggle');
   await panel.wait(400);
